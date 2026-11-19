@@ -58,6 +58,7 @@ pub const KNOWN: &[&str] = &[
     "Terminal",
     "iTerm",
     "Ghostty",
+    "Herdr",
     "WezTerm",
     "kitty",
     "Alacritty",
@@ -145,9 +146,62 @@ pub fn chosen(stored: Option<&str>) -> Option<String> {
     })
 }
 
+/// Herdr's command-line half, when the chosen terminal is Herdr.
+///
+/// Herdr opens no documents, so `open -a Herdr launch.command` raises the
+/// window and runs nothing. It takes new tabs over its own command line
+/// instead (`Herdr do tab.new`), and the binary inside the bundle is that
+/// command line. Matched by bundle name, so both the menu's `Herdr` and a
+/// typed `/Applications/Herdr.app` land here.
+pub fn herdr_cli(app: &str) -> Option<PathBuf> {
+    herdr_cli_in(app, &search_dirs())
+}
+
+/// [`herdr_cli`] against directories a test made.
+pub fn herdr_cli_in(app: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    let app = app.trim().trim_end_matches('/');
+    let bundle = if app.contains('/') {
+        let path = PathBuf::from(app);
+        let stem = path.file_stem()?.to_string_lossy().to_ascii_lowercase();
+        (stem == "herdr").then_some(path)?
+    } else if app.trim_end_matches(".app").eq_ignore_ascii_case("herdr") {
+        dirs.iter().map(|dir| dir.join("Herdr.app")).find(|b| b.is_dir())?
+    } else {
+        return None;
+    };
+    let cli = bundle.join("Contents/MacOS/Herdr");
+    cli.is_file().then_some(cli)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fake_herdr(root: &std::path::Path) -> PathBuf {
+        let macos = root.join("Herdr.app/Contents/MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        std::fs::write(macos.join("Herdr"), b"").unwrap();
+        macos.join("Herdr")
+    }
+
+    #[test]
+    fn herdr_is_found_by_name_or_by_bundle_path() {
+        let root = std::env::temp_dir().join(format!("mach-herdr-{}", std::process::id()));
+        let cli = fake_herdr(&root);
+        let dirs = vec![root.clone()];
+        assert_eq!(herdr_cli_in("Herdr", &dirs), Some(cli.clone()));
+        let bundle = root.join("Herdr.app");
+        assert_eq!(herdr_cli_in(&bundle.to_string_lossy(), &[]), Some(cli));
+        assert_eq!(herdr_cli_in("iTerm", &dirs), None);
+        assert_eq!(herdr_cli_in("/Applications/Ghostty.app", &dirs), None);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn herdr_that_is_not_installed_is_not_herdr() {
+        let empty = vec![PathBuf::from("/nonexistent/mach-test/Applications")];
+        assert_eq!(herdr_cli_in("Herdr", &empty), None);
+    }
 
     #[test]
     fn nothing_stored_and_nothing_forced_means_the_system_default() {
