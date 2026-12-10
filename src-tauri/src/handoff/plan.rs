@@ -50,6 +50,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::context::{HandoffContext, MAX_INLINE_CONTEXT_BYTES};
+use super::herdr::{self, Place};
 use super::target::{HandoffMode, HandoffTarget};
 use super::template::{self, Values};
 use super::HandoffError;
@@ -500,11 +501,12 @@ pub fn open_in_terminal(plan: &LaunchPlan, app: Option<&str>) -> Result<Launched
     })
 }
 
-/// The same launcher, run in a new Herdr tab.
+/// The same launcher, run in a new Herdr tab, in the target's space.
 ///
 /// `open -a` first, so a Herdr that is not running starts and one that is comes
 /// forward. A cold start takes a moment before its command line answers, so
-/// `tab.new` is retried for a few seconds before the failure is reported.
+/// asking what is open is retried for a few seconds before the failure is
+/// reported.
 fn open_in_herdr(
     plan: &LaunchPlan,
     script: &Path,
@@ -515,48 +517,105 @@ fn open_in_herdr(
         .args(["-a", app])
         .status();
 
-    let args = herdr_args(plan, script);
-    let mut last = String::new();
-    for attempt in 0..20 {
-        if attempt > 0 {
-            std::thread::sleep(Duration::from_millis(500));
-        }
-        let out = std::process::Command::new(cli)
-            .args(&args)
+    let run = |args: &[String]| {
+        std::process::Command::new(cli)
+            .args(args)
             .output()
-            .map_err(|e| HandoffError::Io(format!("could not run {}: {e}", cli.display())))?;
+            .map_err(|e| HandoffError::Io(format!("could not run {}: {e}", cli.display())))
+    };
+    let refused = |why: &[u8]| {
+        HandoffError::Io(format!(
+            "Herdr would not open a tab ({}). The command is ready at {}.",
+            String::from_utf8_lossy(why).trim(),
+            script.display()
+        ))
+    };
+
+    let mut attempts = 0;
+    let window = loop {
+        let out = run(&["ls".to_string()])?;
         if out.status.success() {
-            return Ok(Launched {
-                message: format!("Handed to {} in Herdr.", plan.target_name),
-                target_name: plan.target_name.clone(),
-                mode: plan.mode.as_str().to_string(),
-                dir: plan.dir.to_string_lossy().into_owned(),
-                command: plan.display_command(),
-                context_file: plan.context_file.to_string_lossy().into_owned(),
-                status: None,
-                stdout: String::new(),
-                stderr: String::new(),
-            });
+            break out.stdout;
         }
-        last = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        attempts += 1;
+        if attempts == 20 {
+            return Err(refused(&out.stderr));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    };
+
+    let out = run(&herdr_args(plan, script, &herdr_place(plan, &window)))?;
+    if !out.status.success() {
+        return Err(refused(&out.stderr));
     }
-    Err(HandoffError::Io(format!(
-        "Herdr would not open a tab ({last}). The command is ready at {}.",
-        script.display()
-    )))
+    Ok(Launched {
+        message: format!("Handed to {} in Herdr.", plan.target_name),
+        target_name: plan.target_name.clone(),
+        mode: plan.mode.as_str().to_string(),
+        dir: plan.dir.to_string_lossy().into_owned(),
+        command: plan.display_command(),
+        context_file: plan.context_file.to_string_lossy().into_owned(),
+        status: None,
+        stdout: String::new(),
+        stderr: String::new(),
+    })
 }
 
-/// `do tab.new` with the launcher as the tab's program.
+/// Which space, from what `Herdr ls` said. Output that is not a window leaves
+/// the choice to Herdr.
+fn herdr_place(plan: &LaunchPlan, window: &[u8]) -> Place {
+    let Some(spaces) = herdr::spaces(window) else {
+        return Place::Selected;
+    };
+    // An app opened from the Dock has no `~/.local/bin` on its PATH, so `hc` is
+    // looked for where it installs itself.
+    let home = std::env::var("HOME").ok().map(PathBuf::from);
+    let dirs = home
+        .iter()
+        .map(|home| home.join(".local/bin/hc"))
+        .chain(["/opt/homebrew/bin/hc".into(), "/usr/local/bin/hc".into()])
+        .find(|hc| hc.is_file())
+        .and_then(|hc| std::process::Command::new(hc).arg("ls").output().ok())
+        .map(|out| herdr::terminal_dirs(&out.stdout))
+        .unwrap_or_default();
+    herdr::place(
+        &spaces,
+        &dirs,
+        &plan.target_name,
+        &plan.dir,
+        home.as_deref(),
+    )
+}
+
+/// `do tab.new` (or `space.new`) with the launcher as the tab's program.
 ///
 /// The arguments are one JSON value in one argv slot, so the tab name, which
 /// comes from the email, reaches Herdr as data and passes through no shell.
-pub fn herdr_args(plan: &LaunchPlan, script: &Path) -> Vec<String> {
-    let request = serde_json::json!({
-        "name": herdr_tab_name(plan),
+pub fn herdr_args(plan: &LaunchPlan, script: &Path, place: &Place) -> Vec<String> {
+    let mut request = serde_json::json!({
         "folder": plan.dir.to_string_lossy(),
         "argv": ["/bin/sh", script.to_string_lossy()],
     });
-    vec!["do".into(), "tab.new".into(), request.to_string()]
+    let tab = herdr_tab_name(plan);
+    let command = match place {
+        Place::NewSpace => {
+            request["name"] = plan.target_name.as_str().into();
+            request["tab"] = tab.into();
+            // This computer, whatever machine the space on screen is on.
+            request["machine"] = "".into();
+            "space.new"
+        }
+        Place::Space(id) => {
+            request["name"] = tab.into();
+            request["space"] = id.as_str().into();
+            "tab.new"
+        }
+        Place::Selected => {
+            request["name"] = tab.into();
+            "tab.new"
+        }
+    };
+    vec!["do".into(), command.into(), request.to_string()]
 }
 
 /// "✉️ Daphne Davis — Sponsor set-up": Herdr shows a leading emoji as the tab's
@@ -662,11 +721,19 @@ mod tests {
             context_label: "Daphne Davis —\n Sponsor \"set-up\"".into(),
             work_dir: PathBuf::from("/tmp/x"),
         };
-        let args = herdr_args(&plan, Path::new("/tmp/x/launch.command"));
+        let script = Path::new("/tmp/x/launch.command");
+        let args = herdr_args(&plan, script, &Place::Space("sp1".into()));
         assert_eq!(&args[..2], ["do", "tab.new"]);
         let request: serde_json::Value = serde_json::from_str(&args[2]).unwrap();
         assert_eq!(request["name"], "✉️ Daphne Davis — Sponsor \"set-up\"");
         assert_eq!(request["folder"], "/tmp");
         assert_eq!(request["argv"], serde_json::json!(["/bin/sh", "/tmp/x/launch.command"]));
+        assert_eq!(request["space"], "sp1");
+
+        let args = herdr_args(&plan, script, &Place::NewSpace);
+        assert_eq!(&args[..2], ["do", "space.new"]);
+        let request: serde_json::Value = serde_json::from_str(&args[2]).unwrap();
+        assert_eq!(request["name"], "offerlab");
+        assert_eq!(request["tab"], "✉️ Daphne Davis — Sponsor \"set-up\"");
     }
 }

@@ -66,6 +66,7 @@
 //! `tests/handoff.rs` drives the whole surface without launching a process.
 
 pub mod context;
+pub mod herdr;
 pub mod plan;
 pub mod session;
 pub mod target;
