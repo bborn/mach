@@ -1,17 +1,9 @@
 /**
  * Opening the conversation a notification banner was about.
  *
- * Both of the Rust-side paths arrive here, and the difference between them
- * matters only there. `notify::mac` sends each banner on a thread that blocks
- * until macOS reports the interaction, so an ordinary click comes back to the
- * process on a thread that already knows which conversation its own banner was
- * about — exact, with nothing guessed. `notify::PendingOpen` is the fallback
- * for the banners that cannot have that: it remembers the newest target and
- * hands it over on the next activation, within two minutes, because an
- * activation long after a banner is more likely to be someone clicking the Dock
- * icon and opening a conversation nobody asked for is worse than opening none.
- *
- * Either way what reaches this file is a conversation to select.
+ * On macOS each banner carries its conversation in userInfo. The native
+ * delegate sends that target when the user clicks. Hosts without a click
+ * callback can fall back to the newest target for up to two minutes.
  *
  * # Why there are two channels
  *

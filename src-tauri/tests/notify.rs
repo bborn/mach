@@ -932,8 +932,7 @@ fn a_click_opens_the_conversation_its_own_banner_was_about() {
         gmail_thread_id: "the-one-that-was-clicked".into(),
         at_ms: 0,
     };
-    // Stands in for `Ok(NotificationResponse::Click)` arriving on the thread
-    // that sent this banner.
+    // Simulate the notification center delegate receiving an activation.
     notify::mac::route_click(&target);
 
     let opened = recorder.opened.lock().unwrap().clone();

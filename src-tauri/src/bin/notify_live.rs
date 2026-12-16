@@ -10,7 +10,7 @@
 //! cargo run --bin notify_live -- digest   # the coalesced shape
 //! ```
 //!
-//! It then blocks until the banner is clicked or cleared, and prints the
+//! It then blocks until the banner is clicked, and prints the
 //! conversation the click routed to — which is the assertion a screenshot
 //! cannot make.
 //!
@@ -149,13 +149,13 @@ fn main() {
     // that, `mac-notification-sys` falls back to Terminal's and `notify::mac`
     // prints why. See its module doc.
     let delivery = notify::mac::deliver(&banner, &target, IDENTIFIER);
-    println!("delivery {delivery:?} — click the banner, or clear it, to finish");
+    println!("delivery {delivery:?} — click the banner to finish");
 
     // `NSUserNotificationCenter` calls its delegate on the main thread, so the
     // click only comes back if the main run loop is turning. Tauri's main thread
     // is already doing that; this binary has no `NSApplication`, so without
     // this it sits there reporting no interaction however hard you click. The
-    // printer above ends the process from the notification thread.
+    // printer above ends the process from the activation callback.
     unsafe { CFRunLoopRun() };
 }
 

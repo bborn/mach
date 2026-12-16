@@ -102,23 +102,14 @@ pub const NOTIFIED_MEMORY: usize = 500;
 ///
 /// # This is the fallback, not the main path
 ///
-/// [`host::Delivery::Watched`] is the main path: `notify::mac` sends the banner
-/// on a thread of its own and blocks there until macOS reports the interaction,
-/// so a click comes back to *this* process carrying nothing — but on a thread
-/// that already knows, by closure, which conversation its own banner was about.
-/// That is exact, and it does not go through this slot at all.
-///
-/// This slot covers what that cannot: a banner sent fire-and-forget because too
-/// many were already outstanding ([`host::Delivery::Unwatched`]), and a bundled
-/// build where clicking the banner activates the application and Tauri reports
-/// `RunEvent::Reopen` with nothing in it to say which notification caused it.
-/// The target is remembered at delivery time and claimed on the next activation,
-/// within [`PENDING_OPEN_TTL_MS`].
+/// On macOS the banner carries its own target through the notification
+/// center delegate. Hosts without that callback remember the last target
+/// here and claim it on activation within [`PENDING_OPEN_TTL_MS`].
 ///
 /// It is deliberately a single slot: a second notification replaces the first,
 /// which is the same thing the banner itself does. Being a guess, it is also
 /// the reason the TTL is short — see [`PENDING_OPEN_TTL_MS`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingOpen {
     pub account_id: i64,

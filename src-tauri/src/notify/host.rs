@@ -11,8 +11,8 @@
 //! three things a bare `.plugin(tauri_plugin_notification::init())` would not:
 //! the `AppHandle`, which the sync loop has no other route to; the
 //! `threads-changed` subscription that keeps the Dock badge honest; and
-//! `RunEvent::Reopen`, which is the only signal macOS gives us that a
-//! notification was clicked. Wiring those anywhere else would mean editing the
+//! `RunEvent::Reopen` for the fallback on hosts without a click callback.
+//! Wiring those anywhere else would mean editing the
 //! `setup` hook and the run closure, which belong to another unit.
 //!
 //! The notification plugin itself is registered lazily, the first time a banner
@@ -24,24 +24,9 @@
 //!
 //! # Who actually draws the banner
 //!
-//! On macOS, not the plugin. [`super::mac`] calls `mac-notification-sys` — the
-//! crate the plugin reaches through `notify-rust` anyway — because the plugin's
-//! builder exposes neither the subtitle nor the interaction, and both are the
-//! point. The plugin stays registered for the permission API alone, and never
-//! shows anything, so only one of the two ever calls `set_application` and there
-//! is nothing to conflict over.
-//!
-//! # What "permission refused" looks like on macOS today
-//!
-//! Not like an error. `tauri-plugin-notification`'s desktop path reports
-//! `Granted` unconditionally, so a user who has switched Mach off in System
-//! Settings produces *silence* rather than a refusal. What is new is that the
-//! delivery itself now reports: `mac-notification-sys` returns a `Result`, and
-//! [`super::mac`] says so on stderr instead of dropping it, which is the
-//! difference between "no mail" and "could not say so" being distinguishable at
-//! all. The permission dance below is written anyway, and honestly, because it
-//! is what the API means and because the desktop implementation will not always
-//! be this one. It costs one cached atomic read per banner.
+//! On macOS the plugin supplies the permission API. [`super::mac`] owns
+//! delivery and click handling. The plugin currently reports Granted even
+//! when banners are disabled in System Settings.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, RwLock};
@@ -78,7 +63,7 @@ pub enum Permission {
 /// arming the guess as well would open the same conversation twice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivery {
-    /// Shown, with a thread blocked on it. A click comes back to us and opens
+    /// Shown with a click callback. A click comes back to us and opens
     /// the conversation *that* banner was about. See [`super::mac`].
     Watched,
     /// Shown, but fire-and-forget. Only [`super::PendingOpen`] can carry a
@@ -283,11 +268,6 @@ impl<R: Runtime> Host for TauriHost<R> {
     }
 
     fn reopen(&self) {
-        // Hopped to the main thread on purpose. This used to be reachable only
-        // from `RunEvent::Reopen`, which is already there; a click routed by
-        // `notify::mac` arrives on the notification thread instead, and window
-        // calls are the last thing to find out about off the main thread the
-        // hard way.
         let app = self.app.clone();
         let _ = self
             .app

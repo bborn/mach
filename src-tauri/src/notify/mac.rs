@@ -1,21 +1,10 @@
 //! Delivering a banner on macOS, and hearing about the click.
 //!
-//! This module exists because of one measured fact: `tauri-plugin-notification`
-//! throws the interaction away, but the crate underneath it does not.
-//!
-//! ```text
-//!   tauri-plugin-notification ──► notify-rust ──► mac-notification-sys ──► NSUserNotification
-//!        (title, body only,            (adds          (adds subtitle,
-//!         result discarded)             subtitle)      buttons, and the
-//!                                                      interaction itself)
-//! ```
-//!
-//! `mac_notification_sys::Notification::send` returns a
-//! [`NotificationResponse`], and with `wait_for_click(true)` it blocks until the
-//! user clicks the banner, dismisses it, or clears it out of Notification
-//! Centre. That response is what makes an *exact* click possible: it carries no
-//! identifier, but it arrives on the thread that sent that one banner, and that
-//! thread closed over the conversation the banner was about.
+//! `mac-notification-sys` 0.6.15 checks for dismissals by reading the whole
+//! delivered notification list on the main run loop every 500 ms per watched
+//! banner. Four ignored banners can keep that running eight times a second for
+//! hours. Mach only needs activations. The notification carries the target
+//! in its userInfo, so there's no worker or timer to clean up on dismissal.
 //!
 //! # The identifier, and why banners used to wear Terminal's face
 //!
@@ -51,78 +40,87 @@
 //! launched and signed exactly as before, because moving it would change the
 //! path and the code identity the login Keychain's ACLs are matched against.
 //! `scripts/dev-bundle` has the whole argument.
-//!
-//! Measured on macOS 15.2, against this dependency tree:
-//!
-//! * the banner is delivered under Mach's identifier and wears Mach's icon —
-//!   `Presenting <NotificationRecord app:"com.mach.mail" …> as banner`;
-//! * `subtitle` renders, as a second bold line above the body;
-//! * a click on it comes back as `Ok(NotificationResponse::Click)`;
-//! * and it does **not** launch anything. Because this process holds the
-//!   notification-centre connection for that identifier, macOS routes the
-//!   activation here rather than to whatever the record points at. So the
-//!   window that comes forward is ours, raised by [`Host::reopen`] below. That
-//!   was the property that made borrowing Terminal's identifier survivable, and
-//!   it is the same property that makes this work with a bundle nothing ever
-//!   executes from.
-//!
-//! One consequence to expect once, and never again: banners under a new
-//! identifier are a new application as far as Notification Centre is concerned,
-//! so System Settings → Notifications grows a "Mach" entry, and whatever was set
-//! against "Terminal" no longer governs Mach's mail.
-//!
-//! # Why one thread per banner, and why they are capped
-//!
-//! `send` blocks, so it can be on neither the sync thread that called it nor the
-//! main thread that draws the window — hence a thread of its own. It stays
-//! blocked for as long as the notification sits in Notification Centre, which
-//! for an ignored banner means until the owner clears it. There is no cancel in
-//! this API, so the count is capped: past [`MAX_WATCHED`], banners go out
-//! fire-and-forget and fall back to [`super::PendingOpen`].
-//!
-//! # The one thing this needs from its host process
-//!
-//! `NSUserNotificationCenter` delivers its delegate callbacks on the **main**
-//! thread, so a `send` running anywhere else only ever hears about a click if
-//! the main run loop is turning. In the app that is free — the main thread is
-//! `NSApplication`'s — and it is the reason this cannot simply be moved into a
-//! plain worker binary. `src/bin/notify_live.rs` has to spin one by hand, and
-//! silently answers "no interaction" to every click until it does, which is
-//! exactly how this was found.
-//!
-//! # The one thing this cannot tell apart
-//!
-//! The delegate that receives the click is a property of the *shared*
-//! `NSUserNotificationCenter`, and each send installs a fresh one, so the newest
-//! send is the only one macOS will report a click to — whichever banner was
-//! actually clicked. When exactly one banner is outstanding that is unambiguous.
-//! When several are, a click could have been on any of them, and this module
-//! raises the window without selecting a conversation rather than open one the
-//! owner did not ask for.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+// NSUserNotification is the API supported by the unbundled development app.
+#![allow(deprecated)]
 
+use std::sync::LazyLock;
+
+use dispatch2::DispatchQueue;
 use mac_notification_sys::error::{ApplicationError, Error as NotificationError};
-use mac_notification_sys::{set_application, Notification, NotificationResponse};
+use mac_notification_sys::set_application;
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{define_class, msg_send, ClassType};
+use objc2_foundation::{
+    NSDictionary, NSObject, NSObjectProtocol, NSString, NSUserNotification,
+    NSUserNotificationCenter, NSUserNotificationCenterDelegate, NSUUID,
+};
 
 use super::host::{self, Delivery};
 use super::{rule::Banner, PendingOpen};
 
-/// How many banners may have a thread blocked on them at once.
-///
-/// Each one costs a parked thread until the owner clears it out of Notification
-/// Centre, which can be days. Four covers the case this is for — a banner
-/// arrives, and is clicked or ignored within the minute — and puts a ceiling on
-/// the case it is not.
-const MAX_WATCHED: usize = 4;
+// Local row ids belong to this session's store. Never interpret a banner
+// left behind by an earlier process as a pointer into the current store.
+static SESSION: LazyLock<Retained<NSUUID>> = LazyLock::new(NSUUID::UUID);
 
-static WATCHED: AtomicUsize = AtomicUsize::new(0);
+define_class!(
+    // SAFETY: This stateless NSObject subclass has no extra ivars or Drop.
+    #[unsafe(super = NSObject)]
+    #[name = "MachNotificationDelegate"]
+    struct NotificationDelegate;
 
-/// Show a banner, and arrange for its click to open `target`.
-///
-/// `identifier` is the bundle identifier to deliver under — see the module doc
-/// for what it has to be, and what happens when macOS has never heard of it.
-/// Returns without waiting: the blocking half is on a thread of its own.
+    unsafe impl NSObjectProtocol for NotificationDelegate {}
+
+    // SAFETY: The selector and argument types match the Foundation protocol.
+    unsafe impl NSUserNotificationCenterDelegate for NotificationDelegate {
+        #[unsafe(method(userNotificationCenter:didActivateNotification:))]
+        fn activated(&self, center: &NSUserNotificationCenter, notification: &NSUserNotification) {
+            if let Some(target) = click_target(notification) {
+                route_click(&target);
+                center.removeDeliveredNotification(notification);
+            }
+        }
+    }
+);
+
+// NSUserNotificationCenter does not retain its delegate. The main thread
+// owns it for the lifetime of the run loop.
+thread_local! {
+    static DELEGATE: Retained<NotificationDelegate> =
+        // SAFETY: NSObject's new returns an initialized, retained instance.
+        unsafe { msg_send![NotificationDelegate::class(), new] };
+}
+
+fn notification(banner: &Banner, target: &PendingOpen) -> Retained<NSUserNotification> {
+    let note = NSUserNotification::new();
+    note.setIdentifier(Some(&NSUUID::UUID().UUIDString()));
+    note.setTitle(Some(&NSString::from_str(&banner.title)));
+    if let Some(subtitle) = &banner.subtitle {
+        note.setSubtitle(Some(&NSString::from_str(subtitle)));
+    }
+    note.setInformativeText(Some(&NSString::from_str(&banner.body)));
+    note.setHasActionButton(false);
+
+    let json = serde_json::to_string(target).expect("PendingOpen contains only numbers and text");
+    let value = NSString::from_str(&json);
+    let info =
+        NSDictionary::<NSString, AnyObject>::from_slices(&[&*SESSION.UUIDString()], &[&value]);
+    // SAFETY: Both the key and value are property-list strings. The setter copies the dictionary.
+    unsafe { note.setUserInfo(Some(&info)) };
+    note
+}
+
+fn click_target(note: &NSUserNotification) -> Option<PendingOpen> {
+    let value = note
+        .userInfo()?
+        .objectForKey(&SESSION.UUIDString())?
+        .downcast::<NSString>()
+        .ok()?;
+    serde_json::from_str(&value.to_string()).ok()
+}
+
+/// Queue delivery on the main run loop, which also receives activations.
 pub fn deliver(banner: &Banner, target: &PendingOpen, identifier: &str) -> Delivery {
     // Installed once per process, by whichever banner is first.
     //
@@ -141,92 +139,57 @@ pub fn deliver(banner: &Banner, target: &PendingOpen, identifier: &str) -> Deliv
         }
     }
 
-    let watched = claim_watch_slot();
-    let (title, subtitle, body) = (
-        banner.title.clone(),
-        banner.subtitle.clone(),
-        banner.body.clone(),
-    );
+    let banner = banner.clone();
     let target = target.clone();
-
-    let spawned = std::thread::Builder::new()
-        .name("mach-notify".into())
-        .spawn(move || {
-            let mut notification = Notification::new();
-            notification.title(&title).message(&body);
-            if let Some(subtitle) = subtitle.as_deref() {
-                notification.subtitle(subtitle);
-            }
-            if watched {
-                notification.wait_for_click(true);
-            } else {
-                notification.asynchronous(true);
-            }
-
-            let response = notification.send();
-            if watched {
-                // Before routing, so a panic in the frontend hop cannot leak the
-                // slot and quietly turn every later banner into a fallback.
-                WATCHED.fetch_sub(1, Ordering::SeqCst);
-            }
-
-            match response {
-                Ok(NotificationResponse::Click) if watched => route_click(&target),
-                Ok(_) => {}
-                // Failure must be visible. The plugin discarded this, which is
-                // why a Mach that could not deliver a single banner looked
-                // exactly like a Mach with no new mail.
-                Err(error) => {
-                    eprintln!("could not deliver a notification: {error}");
-                }
-            }
+    DispatchQueue::main().exec_async(move || {
+        let center = NSUserNotificationCenter::defaultUserNotificationCenter();
+        DELEGATE.with(|delegate| {
+            // SAFETY: DELEGATE outlives every callback on this run loop.
+            unsafe { center.setDelegate(Some(ProtocolObject::from_ref(&**delegate))) };
         });
+        center.deliverNotification(&notification(&banner, &target));
+    });
+    Delivery::Watched
+}
 
-    match spawned {
-        Ok(_) => {
-            if watched {
-                Delivery::Watched
-            } else {
-                Delivery::Unwatched
-            }
-        }
-        Err(error) => {
-            if watched {
-                WATCHED.fetch_sub(1, Ordering::SeqCst);
-            }
-            eprintln!("could not start the notification thread: {error}");
-            Delivery::Silent
-        }
+pub fn route_click(target: &PendingOpen) {
+    if let Some(host) = host::current() {
+        host.reopen();
+        host.open_conversation(target);
     }
 }
 
-/// Take one of the [`MAX_WATCHED`] slots, if there is one going.
-fn claim_watch_slot() -> bool {
-    WATCHED
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |watched| {
-            (watched < MAX_WATCHED).then_some(watched + 1)
-        })
-        .is_ok()
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// Route a click that macOS has already reported against `target`'s banner.
-///
-/// The window comes forward either way — the owner clicked a banner, so they
-/// want the app. Whether a *conversation* opens depends on whether this click
-/// can only have been about one banner; see the module doc.
-///
-/// Public so the routing can be tested without a macOS in the loop: the half
-/// worth asserting on is "a click naming this conversation opens this
-/// conversation", and that half is ordinary Rust.
-pub fn route_click(target: &PendingOpen) {
-    let Some(host) = host::current() else {
-        return;
-    };
-    host.reopen();
-
-    // Read after the slot was released, so zero means "this was the only banner
-    // outstanding" and the click cannot have been about another one.
-    if WATCHED.load(Ordering::SeqCst) == 0 {
-        host.open_conversation(target);
+    #[test]
+    fn each_banner_carries_its_own_target_without_a_watcher() {
+        let banner = Banner {
+            title: "Sender".into(),
+            subtitle: Some("Subject".into()),
+            body: "Preview".into(),
+        };
+        let first = PendingOpen {
+            account_id: 2,
+            thread_id: 42,
+            gmail_thread_id: "a".into(),
+            at_ms: 123,
+        };
+        let second = PendingOpen {
+            thread_id: 43,
+            gmail_thread_id: "b".into(),
+            ..first.clone()
+        };
+        DELEGATE.with(|delegate| {
+            assert!(delegate
+                .respondsToSelector(objc2::sel!(userNotificationCenter:didActivateNotification:)));
+        });
+        let a = notification(&banner, &first);
+        let b = notification(&banner, &second);
+        assert_ne!(a.identifier(), b.identifier());
+        assert_eq!(click_target(&b), Some(second));
+        assert_eq!(click_target(&a), Some(first));
+        assert_eq!(click_target(&NSUserNotification::new()), None);
     }
 }

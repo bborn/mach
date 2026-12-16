@@ -94,13 +94,12 @@ portable-pty = "0.9"
 libc = "0.2.189"
 
 
-# Already in the tree underneath the plugin, which reaches it through
-# notify-rust. Named here because the plugin exposes neither the banner's
-# subtitle nor the click that comes back, and both are the point — see
-# `notify::mac`. Held to the same minor the plugin resolves to, so there is one
-# copy of the crate and one `NSUserNotificationCenter` delegate.
 [target.'cfg(target_os = "macos")'.dependencies]
+# Keep the dev bundle identity hook. Mach handles clicks directly so that
+# ignored banners never start a delivered-notifications polling timer.
 mac-notification-sys = "0.6.13"
+dispatch2 = "0.3.1"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSDictionary", "NSObject", "NSString", "NSUUID", "NSUserNotification"] }
 # Reading the scroll phase off the NSEvent, which is the one fact about a
 # trackpad swipe that no web engine forwards — see `scroll`. All three of these
 # are already in the tree underneath tao and wry, at these exact versions, so
