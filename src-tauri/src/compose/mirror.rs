@@ -104,7 +104,10 @@ fn claim_row(
     // Gmail replaced — and both name rows that are this draft.
     let older = also.first().map(|id| id.to_string());
     let oldest = also.get(1).map(|id| id.to_string());
-    const MINE: &str = "account_id = ?1 AND is_draft = 1 \
+    // Without the partial index SQLite picks account/date for both statements
+    // and reads every message in the account twice on each autosave.
+    const MINE: &str = "messages INDEXED BY idx_messages_draft \
+                        WHERE account_id = ?1 AND is_draft = 1 \
                         AND (mach_draft_id = ?2 OR gmail_message_id = ?3 \
                              OR gmail_message_id = ?4 OR gmail_message_id = ?5)";
 
@@ -116,7 +119,7 @@ fn claim_row(
     let keep: Option<i64> = conn
         .query_row(
             &format!(
-                "SELECT id FROM messages WHERE {MINE}
+                "SELECT id FROM {MINE}
                   ORDER BY (mach_draft_id = ?2) DESC, (gmail_message_id = ?3) DESC, id DESC
                   LIMIT 1"
             ),
@@ -126,7 +129,7 @@ fn claim_row(
         .optional()?;
 
     conn.execute(
-        &format!("DELETE FROM messages WHERE {MINE} AND (?6 IS NULL OR id <> ?6)"),
+        &format!("DELETE FROM {MINE} AND (?6 IS NULL OR id <> ?6)"),
         params![
             account_id,
             draft_id,
@@ -432,8 +435,10 @@ pub fn forget_orphan_mirrors(
 ) -> Result<Vec<String>> {
     ensure_compose_schema(db)?;
     let candidates: Vec<(String, Option<String>)> = db.read(|conn| {
+        // The cutoff includes almost the entire account. Drive this once per
+        // poll from the handful of drafts, even when no mail has changed.
         let mut stmt = conn.prepare(
-            "SELECT gmail_message_id, mach_draft_id FROM messages
+            "SELECT gmail_message_id, mach_draft_id FROM messages INDEXED BY idx_messages_draft
               WHERE account_id = ?1 AND is_draft = 1 AND internal_date < ?2",
         )?;
         let rows = stmt.query_map(params![account_id, listed_at], |row| {

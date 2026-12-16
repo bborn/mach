@@ -110,7 +110,19 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 23,
         sql: M23_SEARCH_TEXT,
     },
+    Migration {
+        version: 24,
+        sql: M24_SERIES_RULE,
+    },
 ];
+
+/// Expanded events usually have no recurrence rule. Without this index each
+/// occurrence searches every event on its calendar for a sibling with a rule.
+const M24_SERIES_RULE: &str = r#"
+CREATE INDEX idx_events_series_rule
+    ON events (account_id, calendar_id, recurring_event_id)
+    WHERE recurrence IS NOT NULL;
+"#;
 
 /// Migration 23 — a message can be found by what its markup says.
 ///

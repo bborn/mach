@@ -280,8 +280,7 @@ fn map_thread(row: &Row<'_>) -> rusqlite::Result<ThreadSummary> {
 /// With `ThreadQuery::default()` this is every account interleaved by time,
 /// newest first — an index scan of `idx_threads_stream` with no sort step.
 /// Narrowing to one account switches it to `idx_threads_account_stream`;
-/// narrowing to a mailbox adds a membership test per candidate row, which
-/// [`mailbox_clause`] writes and which is always an index seek.
+/// [`mailbox_clause`] can also start from a small set of matching thread ids.
 ///
 /// Pagination is keyset, not offset: see `ThreadCursor` for why.
 pub fn list_threads(conn: &Connection, query: &ThreadQuery) -> Result<Vec<ThreadSummary>> {
@@ -351,12 +350,10 @@ pub fn list_threads(conn: &Connection, query: &ThreadQuery) -> Result<Vec<Thread
 ///    (`Mach/Snoozed` is an ordinary user label), plus a local wake row. The
 ///    wake row is the one both accounts and Gmail-web edits agree on.
 ///
-/// Every branch is an index seek per candidate row, not a scan: the
-/// `thread_labels` primary key is `(thread_id, gmail_label_id)`, `snoozed_threads`
-/// is keyed by `thread_id`, and `idx_messages_draft` is partial on `is_draft = 1`.
-/// Measured against a 47k-thread store, the first page of Archive costs about a
-/// millisecond and the predicate over every row in the table costs about sixty.
-/// No new index earns its write cost here.
+/// Archive checks each candidate in stream order. Drafts and Snoozed are
+/// sparse, so gather their ids first. A correlated `EXISTS` or even an `OR`
+/// between the two sources of drafts makes SQLite walk the whole stream
+/// for every refresh of the sidebar counts.
 fn mailbox_clause(conn: &Connection, label: &str, args: &mut Vec<Value>) -> String {
     match label {
         ARCHIVE_MAILBOX => format!(
@@ -365,8 +362,17 @@ fn mailbox_clause(conn: &Connection, label: &str, args: &mut Vec<Value>) -> Stri
              AND NOT {LOCAL_DRAFT} AND NOT {SNOOZED}",
             placeholders(&FILED_ELSEWHERE, args)
         ),
-        SNOOZED_MAILBOX => SNOOZED.to_string(),
-        DRAFT_LABEL => format!("({} OR {LOCAL_DRAFT})", carries(conn, label, args)),
+        SNOOZED_MAILBOX => "t.id IN (SELECT thread_id FROM snoozed_threads)".to_string(),
+        DRAFT_LABEL => {
+            args.push(Value::Text(label.to_string()));
+            // IN already treats repeated ids as one, even when the same
+            // conversation has a Gmail label and several local drafts.
+            format!(
+                "t.id IN (SELECT thread_id FROM thread_labels WHERE gmail_label_id = ?{} \
+                          UNION ALL SELECT thread_id FROM messages WHERE is_draft = 1)",
+                args.len()
+            )
+        }
         // Primary tab: in the inbox, minus Promotions and Social. The id is
         // `PRIMARY`, not Gmail's `CATEGORY_PERSONAL` — that label is on
         // thousands of archived conversations (login codes, product insights)
@@ -496,11 +502,6 @@ const SNOOZED: &str = "EXISTS (SELECT 1 FROM snoozed_threads s WHERE s.thread_id
 /// The rail asks it for Drafts and Snoozed, which are the two mailboxes where a
 /// total is the signal: a draft has no read state, and a snooze is a queue of
 /// things coming back.
-///
-/// Cheap for the same reason those mailboxes are cheap to open — every branch
-/// of [`mailbox_clause`] is an index seek, and `idx_messages_draft` and
-/// `snoozed_threads` are both small. Measured against the owner's 47k-thread
-/// store, under 10 ms for either.
 pub fn count_mailbox(conn: &Connection, label: &str) -> Result<i64> {
     let mut args: Vec<Value> = Vec::new();
     let clause = mailbox_clause(conn, label, &mut args);
@@ -1382,9 +1383,25 @@ pub fn events_in_range(
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-/// Write an event row, or bring the existing one up to date.
+/// A command needs the local id even when Google echoes an existing row.
+pub fn upsert_event(conn: &Connection, new: &NewEvent) -> Result<i64> {
+    if let Some(id) = upsert_changed_event(conn, new)? {
+        return Ok(id);
+    }
+    Ok(conn.query_row(
+        "SELECT id FROM events
+          WHERE account_id = ?1 AND calendar_id = ?2 AND google_event_id = ?3",
+        params![new.account_id, new.calendar_id, new.google_event_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// Return the id only if the event changed. A calendar without a sync token
+/// can replay its entire window every poll. Each reported change makes the
+/// webview read the calendar again, so compare the values SQLite would store,
+/// including preserved fields. IS NOT compares NULLs too.
 ///
-/// # Why five of the columns are `COALESCE`d rather than overwritten
+/// # Why some columns are `COALESCE`d rather than overwritten
 ///
 /// This is the statement sync runs for every event on every pass, and sync's
 /// view of an event is *lossier than the store's*. `events.list` is called with
@@ -1403,8 +1420,8 @@ pub fn events_in_range(
 /// onto one row; Google then expands the series into twenty siblings, none of
 /// which know it. Reading the rule off any sibling that does costs one indexed
 /// lookup and makes every occurrence of a series agree about how it repeats.
-pub fn upsert_event(conn: &Connection, new: &NewEvent) -> Result<i64> {
-    let id = conn.query_row(
+pub(crate) fn upsert_changed_event(conn: &Connection, new: &NewEvent) -> Result<Option<i64>> {
+    let mut stmt = conn.prepare_cached(
         "INSERT INTO events (account_id, calendar_id, google_event_id, title, description,
                              location, start_ts, end_ts, is_all_day, attendees, rsvp_status,
                              recurring_event_id, status, html_link, updated_at,
@@ -1438,7 +1455,7 @@ pub fn upsert_event(conn: &Connection, new: &NewEvent) -> Result<i64> {
              organizer          = COALESCE(excluded.organizer, events.organizer),
              organizer_self     = COALESCE(excluded.organizer_self, events.organizer_self),
              guests_can_modify  = COALESCE(excluded.guests_can_modify, events.guests_can_modify),
-             -- Not COALESCEd, unlike the five above. Google puts all of these on
+             -- Not COALESCEd, unlike the fields above. Google puts all of these on
              -- every expanded occurrence, so a sync that says nothing is a sync
              -- that means nothing: a conference that has been removed, a guest
              -- who has been uninvited, an attachment that has been detached.
@@ -1451,38 +1468,57 @@ pub fn upsert_event(conn: &Connection, new: &NewEvent) -> Result<i64> {
              attachments        = excluded.attachments,
              visibility         = excluded.visibility,
              transparency       = excluded.transparency
+         WHERE (events.title, events.description, events.location, events.start_ts, events.end_ts,
+                events.is_all_day, events.attendees, events.rsvp_status, events.recurring_event_id,
+                events.status, events.html_link, events.updated_at, events.conference, events.guests,
+                events.attachments, events.visibility, events.transparency)
+        IS NOT (excluded.title, excluded.description, excluded.location, excluded.start_ts, excluded.end_ts,
+                excluded.is_all_day, excluded.attendees, excluded.rsvp_status, excluded.recurring_event_id,
+                excluded.status, excluded.html_link, excluded.updated_at, excluded.conference, excluded.guests,
+                excluded.attachments, excluded.visibility, excluded.transparency)
+            OR (excluded.recurrence IS NOT NULL AND excluded.recurrence IS NOT events.recurrence)
+            OR (excluded.reminders IS NOT NULL AND excluded.reminders IS NOT events.reminders)
+            OR (excluded.ical_uid IS NOT NULL AND excluded.ical_uid IS NOT events.ical_uid)
+            OR (excluded.organizer IS NOT NULL AND excluded.organizer IS NOT events.organizer)
+            OR (excluded.organizer_self IS NOT NULL AND excluded.organizer_self IS NOT events.organizer_self)
+            OR (excluded.guests_can_modify IS NOT NULL AND excluded.guests_can_modify IS NOT events.guests_can_modify)
+            OR (excluded.creator IS NOT NULL AND excluded.creator IS NOT events.creator)
          RETURNING id",
-        params![
-            new.account_id,
-            new.calendar_id,
-            new.google_event_id,
-            new.title,
-            new.description,
-            new.location,
-            new.start_ts,
-            new.end_ts,
-            new.is_all_day,
-            people_to_json(&new.attendees),
-            new.rsvp_status.map(|r| r.as_str()),
-            new.recurring_event_id,
-            new.status,
-            new.html_link,
-            new.updated_at,
-            json_if_present(&new.recurrence),
-            json_of(new.reminders.as_ref()),
-            new.ical_uid,
-            json_of(new.organizer.as_ref()),
-            new.organizer_self,
-            new.guests_can_modify,
-            json_of(new.conference.as_ref()),
-            json_if_present(&new.guests),
-            json_of(new.creator.as_ref()),
-            json_if_present(&new.attachments),
-            new.visibility,
-            new.transparency,
-        ],
-        |row| row.get(0),
     )?;
+    let id = stmt
+        .query_row(
+            params![
+                new.account_id,
+                new.calendar_id,
+                new.google_event_id,
+                new.title,
+                new.description,
+                new.location,
+                new.start_ts,
+                new.end_ts,
+                new.is_all_day,
+                people_to_json(&new.attendees),
+                new.rsvp_status.map(|r| r.as_str()),
+                new.recurring_event_id,
+                new.status,
+                new.html_link,
+                new.updated_at,
+                json_if_present(&new.recurrence),
+                json_of(new.reminders.as_ref()),
+                new.ical_uid,
+                json_of(new.organizer.as_ref()),
+                new.organizer_self,
+                new.guests_can_modify,
+                json_of(new.conference.as_ref()),
+                json_if_present(&new.guests),
+                json_of(new.creator.as_ref()),
+                json_if_present(&new.attachments),
+                new.visibility,
+                new.transparency,
+            ],
+            |row| row.get(0),
+        )
+        .optional()?;
     Ok(id)
 }
 

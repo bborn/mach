@@ -141,6 +141,7 @@ struct Mailbox {
     events: BTreeMap<String, Vec<Value>>,
     /// What an incremental (`syncToken`) call will report next, then cleared.
     pending: BTreeMap<String, Vec<Value>>,
+    omit_calendar_token: bool,
     sync_token_seq: u64,
     /// Gmail prunes history records after a while. Any `startHistoryId` below
     /// this answers 404, exactly as the real API does.
@@ -168,6 +169,7 @@ impl Mailbox {
             calendars: vec![calendar_entry("primary", true)],
             events: BTreeMap::new(),
             pending: BTreeMap::new(),
+            omit_calendar_token: false,
             sync_token_seq: 0,
             history_floor: 0,
             calendar_token_expired: false,
@@ -610,6 +612,9 @@ impl FakeGoogle {
                         .cloned()
                         .unwrap_or_default()
                 };
+                if mailbox.omit_calendar_token || query.contains_key("orderBy") {
+                    return HttpResponse::json(200, json!({ "items": items }).to_string());
+                }
                 mailbox.sync_token_seq += 1;
                 HttpResponse::json(
                     200,
@@ -1988,6 +1993,71 @@ async fn calendar_syncs_a_window_then_rides_the_sync_token() {
         !titles.contains(&"Standup"),
         "a cancelled instance must be deleted locally"
     );
+}
+
+#[tokio::test]
+async fn calendar_without_a_token_only_reports_rows_that_changed() {
+    let db = Db::open_in_memory().unwrap();
+    let account_id = add_account(&db, "one@example.com");
+    let token = format!("tok-{account_id}");
+    let google = FakeGoogle::new();
+    let mut mailbox = Mailbox::new("one@example.com");
+    mailbox.omit_calendar_token = true;
+    let mut event = event_json(
+        "e1",
+        "Standup",
+        "2026-08-10T09:00:00Z",
+        "2026-08-10T09:15:00Z",
+    );
+    event["recurringEventId"] = json!("series");
+    mailbox.events.insert("primary".into(), vec![event]);
+    google.install(&token, mailbox);
+    let engine = new_engine(&db, Arc::clone(&google), calendar_config());
+    assert_eq!(engine.sync_once().await.events_written(), 1);
+
+    // An expanded instance can omit a locally known rule. Keeping it is a no-op.
+    db.writer()
+        .execute_batch(
+            r#"UPDATE events SET recurrence = '["RRULE:FREQ=DAILY"]';
+           CREATE TRIGGER reject_rewrite BEFORE UPDATE ON events
+           BEGIN SELECT RAISE(ABORT, 'unexpected event rewrite'); END;"#,
+        )
+        .unwrap();
+    let quiet = engine.sync_once().await;
+    assert!(quiet.account(account_id).unwrap().is_ok());
+    assert_eq!(quiet.events_written(), 0);
+    assert_eq!(
+        engine
+            .status_snapshot()
+            .account(account_id)
+            .unwrap()
+            .events_written,
+        0
+    );
+    db.writer()
+        .execute_batch("DROP TRIGGER reject_rewrite")
+        .unwrap();
+
+    // A field can change even when Google's updated timestamp stays the same.
+    google.with(&token, |mailbox| {
+        mailbox.events.get_mut("primary").unwrap()[0]["location"] = json!("Office");
+    });
+    assert_eq!(engine.sync_once().await.events_written(), 1);
+    let events = queries::events_in_range(&db.reader(), 0, i64::MAX, None).unwrap();
+    assert_eq!(events[0].location.as_deref(), Some("Office"));
+    assert_eq!(events[0].recurrence, ["RRULE:FREQ=DAILY"]);
+
+    google.with(&token, |mailbox| {
+        mailbox.events.insert(
+            "primary".into(),
+            vec![json!({"id": "e1", "status": "cancelled"})],
+        );
+    });
+    assert_eq!(engine.sync_once().await.events_written(), 1);
+    assert_eq!(engine.sync_once().await.events_written(), 0);
+    assert!(queries::events_in_range(&db.reader(), 0, i64::MAX, None)
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]
@@ -3483,4 +3553,98 @@ fn a_search_finds_a_message_by_what_its_markup_says() {
         .read(|conn| queries::search_thread_summaries(conn, "order", 10))
         .expect("search");
     assert_eq!(found.len(), 1);
+}
+
+/// Local cost of an incremental poll, then the two sidebar totals it refreshes.
+/// The fake serves the live drafts and calendars. Seed older mail directly so
+/// building the fixture doesn't require backfilling thousands of MIME bodies.
+/// Run with `cargo test --test sync quiet_poll -- --ignored --nocapture`.
+#[tokio::test]
+#[ignore = "builds a 93k-message mailbox for timing"]
+async fn quiet_poll_at_mailbox_scale() {
+    let db = Db::open_in_memory().unwrap();
+    let google = FakeGoogle::new();
+    // Messages, threads, drafts, event counts per calendar.
+    let accounts: &[(usize, usize, usize, &[usize])] = &[
+        (
+            57_597,
+            40_513,
+            6,
+            &[0, 436, 138, 0, 440, 274, 1, 72, 44, 0, 557, 47],
+        ),
+        (28_006, 18_340, 2, &[56, 44]),
+        (2_848, 2_586, 0, &[474, 43]),
+        (4_554, 4_264, 0, &[435, 43]),
+        (89, 82, 0, &[0]),
+    ];
+    for (i, &(messages, threads, drafts, calendars)) in accounts.iter().enumerate() {
+        let email = format!("test{i}@example.com");
+        let id = add_account(&db, &email);
+        let mut mailbox = Mailbox::new(&email);
+        for d in 0..drafts {
+            let draft = FakeMessage::new(&format!("draft{d}"), &format!("dt{d}")).at(1_000);
+            mailbox.seed_draft(&format!("d{d}"), draft);
+        }
+        mailbox.calendars.clear();
+        for (j, &count) in calendars.iter().enumerate() {
+            let name = format!("cal{i}-{j}");
+            mailbox.calendars.push(calendar_entry(&name, j == 0));
+            let events = (0..count).map(|k| {
+                event_json(
+                    &format!("event{k}"),
+                    "Standup",
+                    "2026-08-10T09:00:00Z",
+                    "2026-08-10T09:15:00Z",
+                )
+            });
+            mailbox.events.insert(name, events.collect());
+        }
+        google.install(&format!("tok-{id}"), mailbox);
+
+        // Reserve the draft rows for the initial sync. Scatter dates across
+        // rowids so a walk in date order doesn't get perfect locality.
+        let threads = threads - drafts;
+        let older = messages - drafts;
+        db.writer().execute_batch(&format!(
+            "BEGIN;
+             WITH RECURSIVE r(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM r WHERE x < {threads})
+             INSERT INTO threads(id, account_id, gmail_thread_id, last_message_at)
+             SELECT {id}*100000+x, {id}, 't'||x, x FROM r;
+             WITH RECURSIVE r(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM r WHERE x < {older})
+             INSERT INTO messages(thread_id, account_id, gmail_message_id, internal_date, from_email)
+             SELECT {id}*100000+1+((x-1)%{threads}), {id}, 'm'||x, (x*7919)%{messages},
+                    'from'||(x%1500)||'@example.com' FROM r;
+             COMMIT;"
+        )).unwrap();
+    }
+
+    let config = SyncConfig {
+        sync_calendar: true,
+        ..mail_config()
+    };
+    let engine = new_engine(&db, google, config);
+    assert_eq!(engine.sync_once().await.events_written(), 3104);
+    let mut sync = Vec::new();
+    let mut total = Vec::new();
+    for _ in 0..7 {
+        let start = Instant::now();
+        let pass = engine.sync_once().await;
+        sync.push(start.elapsed());
+        assert_eq!(pass.accounts.len(), accounts.len());
+        assert!(pass.accounts.iter().all(|a| a.is_ok()), "{pass:?}");
+        assert_eq!(pass.messages_written(), 0);
+        assert_eq!(pass.events_written(), 0);
+        assert_eq!(db.read(|c| queries::count_mailbox(c, "DRAFT")).unwrap(), 8);
+        assert_eq!(
+            db.read(|c| queries::count_mailbox(c, "SNOOZED")).unwrap(),
+            0
+        );
+        total.push(start.elapsed());
+    }
+    sync.sort();
+    total.sort();
+    eprintln!(
+        "Median quiet sync {:?}, including sidebar counts {:?}",
+        sync[3], total[3]
+    );
 }

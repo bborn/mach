@@ -1003,6 +1003,46 @@ fn a_local_draft_keeps_a_thread_out_of_the_archive() {
     assert_eq!(in_mailbox(&t, "DRAFT"), vec!["answering this"]);
 }
 
+#[test]
+fn drafts_count_each_conversation_once_across_both_sources() {
+    let t = TempDb::new("draft-sources");
+    let a = account(&t, "one@example.com", 0);
+    let b = account(&t, "two@example.com", 1);
+    labelled_thread(&t, b, "t1", "label only", 1_000, &["DRAFT"]);
+    let local = labelled_thread(&t, a, "t2", "local only", 2_000, &[]);
+    let both = labelled_thread(&t, a, "t3", "both", 3_000, &["DRAFT"]);
+    for (i, thread_id) in [local, both, both].into_iter().enumerate() {
+        q::upsert_message(
+            &t.writer(),
+            &NewMessage {
+                thread_id,
+                account_id: a,
+                gmail_message_id: format!("mach-draft:{i}"),
+                is_draft: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+
+    assert_eq!(
+        in_mailbox(&t, "DRAFT"),
+        vec!["both", "local only", "label only"]
+    );
+    let conn = t.reader();
+    assert_eq!(q::count_mailbox(&conn, "DRAFT").unwrap(), 3);
+    let rows = q::list_threads(
+        &conn,
+        &ThreadQuery {
+            account_id: Some(a),
+            label_id: Some("DRAFT".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(subjects(&rows), vec!["both", "local only"]);
+}
+
 /// Snoozed has no Gmail label either — `Mach/Snoozed` is an ordinary user label
 /// whose id differs on every account — so the mailbox reads the wake row, which
 /// is the fact both halves of the design agree on.
@@ -1031,6 +1071,7 @@ fn snoozed_reads_the_wake_row_and_leaves_the_archive_alone() {
     }
 
     assert_eq!(in_mailbox(&t, "SNOOZED"), vec!["back on tuesday"]);
+    assert_eq!(q::count_mailbox(&t.reader(), "SNOOZED").unwrap(), 1);
     assert_eq!(
         in_mailbox(&t, "ARCHIVE"),
         vec!["archived for good"],
@@ -1351,6 +1392,32 @@ fn account_upsert_is_stable_and_carries_the_history_watermark() {
     assert_eq!(accounts[0].calendar_sync_token.as_deref(), Some("tok-abc"));
     assert_eq!(accounts[0].colour_index, 3);
     assert_eq!(accounts[0].token_ref, "keychain:one@example.com");
+}
+
+#[test]
+fn an_unchanged_event_keeps_its_id_and_preserves_local_fields() {
+    let t = TempDb::new("unchanged-event");
+    let account_id = account(&t, "one@example.com", 0);
+    let conn = t.writer();
+    let mut event = NewEvent {
+        account_id,
+        calendar_id: "primary".into(),
+        google_event_id: "e1".into(),
+        organizer_self: Some(true),
+        location: Some("Office".into()),
+        ..Default::default()
+    };
+    let id = q::upsert_event(&conn, &event).unwrap();
+    let before = conn.total_changes();
+    event.organizer_self = None;
+    assert_eq!(q::upsert_event(&conn, &event).unwrap(), id);
+    assert_eq!(conn.total_changes(), before);
+
+    event.organizer_self = Some(false);
+    assert_eq!(q::upsert_event(&conn, &event).unwrap(), id);
+    event.location = None;
+    assert_eq!(q::upsert_event(&conn, &event).unwrap(), id);
+    assert_eq!(conn.total_changes(), before + 2);
 }
 
 #[test]

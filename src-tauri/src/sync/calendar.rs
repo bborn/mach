@@ -168,6 +168,8 @@ impl CalendarSync {
     async fn full_window(&self, calendar_id: &str) -> Result<EventsSweep, SyncError> {
         let now = now_ms();
         let day = 24 * 60 * 60 * 1000;
+        // An ordered list can arrive without a nextSyncToken. SQLite sorts
+        // the events when the UI reads them, so leave orderBy off the request.
         let query = EventsListQuery::new()
             .single_events(true)
             .show_deleted(true)
@@ -177,7 +179,6 @@ impl CalendarSync {
             .time_max(convert::ms_to_rfc3339(
                 now + self.config.calendar_future_days * day,
             ))
-            .order_by("startTime")
             .max_results(self.config.calendar_page_size);
         Ok(self.calendar.events_list_all(calendar_id, &query).await?)
     }
@@ -199,14 +200,17 @@ impl CalendarSync {
                     continue;
                 };
                 if event.is_cancelled() {
-                    sync_queries::delete_event_by_google_id(conn, account_id, calendar_id, id)?;
+                    if sync_queries::delete_event_by_google_id(conn, account_id, calendar_id, id)? {
+                        written += 1;
+                    }
                     continue;
                 }
                 let Some(row) = convert::prepare_event(account_id, calendar_id, event) else {
                     continue;
                 };
-                queries::upsert_event(conn, &row)?;
-                written += 1;
+                if queries::upsert_changed_event(conn, &row)?.is_some() {
+                    written += 1;
+                }
             }
             sync_queries::set_calendar_sync_token(
                 conn,
@@ -217,7 +221,9 @@ impl CalendarSync {
             )?;
             Ok(written)
         })?;
-        self.report.add_events(written as i64);
+        if written > 0 {
+            self.report.add_events(written as i64);
+        }
         Ok(written)
     }
 }

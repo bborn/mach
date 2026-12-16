@@ -59,11 +59,6 @@ fn hydrate(conn: &Connection, row: Row) -> Result<Candidate> {
     // blasts, where it is the difference between "he corresponds with them" and
     // "report this".
     //
-    // The saving is not theoretical. Against the owner's 67,000-message store
-    // the lookup is ~230 ms for a sender he has never written to, and a
-    // conversation must not wait a quarter of a second to draw a button. See
-    // [`has_written_to_sender`] for why it costs that much even indexed.
-    //
     // This is a deliberate coupling to the *shape* of the rule rather than to
     // its constants, and `false` is always the safe answer to skip with: it can
     // only make a verdict stricter, never more permissive.
@@ -161,21 +156,18 @@ fn message_labels(
 /// The rule only asks whether the count reaches
 /// [`rule::ESTABLISHED_MESSAGE_COUNT`], so the subquery stops there — a sender
 /// with eight thousand messages must not cost eight thousand rows.
-/// `idx_messages_sender` (migration 14) makes it a short index scan.
 ///
-/// Matched on the stored string exactly rather than case-folded, because
-/// `LOWER(from_email)` would put the index out of reach for a query that runs
-/// on every thread open. A sender who varies the case of their own address
-/// across messages therefore counts as two senders; Gmail normalises `From`
-/// per sender in practice, and the cost of being wrong is a false negative.
+/// The sender index uses NOCASE. Seek with its collation, then keep the exact
+/// comparison too so a case variant cannot turn an unknown sender into an
+/// established one. With just the exact comparison SQLite walks the account.
 fn messages_from_sender(conn: &Connection, account_id: i64, from_email: &str) -> Result<i64> {
     if from_email.trim().is_empty() {
         return Ok(0);
     }
     let count: i64 = conn.query_row(
         "SELECT COUNT(*) FROM (
-             SELECT 1 FROM messages
-              WHERE account_id = ?1 AND from_email = ?2
+             SELECT 1 FROM messages INDEXED BY idx_messages_sender
+              WHERE from_email COLLATE NOCASE = ?2 AND from_email = ?2 AND account_id = ?1
               LIMIT ?3
          )",
         rusqlite::params![account_id, from_email, rule::ESTABLISHED_MESSAGE_COUNT],
@@ -200,23 +192,23 @@ fn has_written_to_sender(conn: &Connection, account_id: i64, from_email: &str) -
     if email.is_empty() {
         return Ok(false);
     }
-    const SQL: &str = "\
-        WITH mine(email) AS (SELECT lower(email) FROM accounts) \
-        SELECT 1 FROM messages m, json_each(m.to_json) v \
-         WHERE m.account_id = ?1 AND m.is_draft = 0 AND json_valid(m.to_json) \
-           AND lower(m.from_email) IN mine \
-           AND trim(lower(json_extract(v.value, '$.email'))) = ?2 \
-        UNION ALL \
-        SELECT 1 FROM messages m, json_each(m.cc_json) v \
-         WHERE m.account_id = ?1 AND m.is_draft = 0 AND json_valid(m.cc_json) \
-           AND lower(m.from_email) IN mine \
-           AND trim(lower(json_extract(v.value, '$.email'))) = ?2 \
-        UNION ALL \
-        SELECT 1 FROM messages m, json_each(m.bcc_json) v \
-         WHERE m.account_id = ?1 AND m.is_draft = 0 AND json_valid(m.bcc_json) \
-           AND lower(m.from_email) IN mine \
-           AND trim(lower(json_extract(v.value, '$.email'))) = ?2 \
-        LIMIT 1";
+    // Seek each of our addresses once. Otherwise SQLite prefers the account
+    // index and reads all incoming mail too, once per recipient column.
+    const SQL: &str = "
+        SELECT 1 FROM messages m INDEXED BY idx_messages_sender
+         WHERE m.from_email COLLATE NOCASE IN (SELECT email FROM accounts)
+           AND m.account_id = ?1 AND m.is_draft = 0
+           AND EXISTS (
+               SELECT 1 FROM json_each(CASE WHEN json_valid(m.to_json) THEN m.to_json END) v
+                WHERE trim(lower(json_extract(v.value, '$.email'))) = ?2
+               UNION ALL
+               SELECT 1 FROM json_each(CASE WHEN json_valid(m.cc_json) THEN m.cc_json END) v
+                WHERE trim(lower(json_extract(v.value, '$.email'))) = ?2
+               UNION ALL
+               SELECT 1 FROM json_each(CASE WHEN json_valid(m.bcc_json) THEN m.bcc_json END) v
+                WHERE trim(lower(json_extract(v.value, '$.email'))) = ?2
+           )
+         LIMIT 1";
     let found: Option<i64> = conn
         .query_row(SQL, rusqlite::params![account_id, email], |row| row.get(0))
         .optional()?;

@@ -486,6 +486,43 @@ fn a_sender_with_nothing_vouching_for_them_is_offered_the_spam_report() {
 }
 
 #[test]
+fn sender_index_keeps_exact_counts_and_only_credits_sent_mail_in_this_account() {
+    let db = Db::open_in_memory().unwrap();
+    let id = seed_newsletter(&db, Headers::default());
+    let conn = db.writer();
+    conn.execute_batch(
+        r#"
+        UPDATE messages SET from_email = 'Hello@stratechery.com' WHERE gmail_message_id LIKE 'old-%';
+        INSERT INTO accounts (id, email, token_ref) VALUES (2, 'other@example.com', '');
+        INSERT INTO threads (id, account_id, gmail_thread_id) VALUES (2, 2, 't-other');
+        INSERT INTO messages (thread_id, account_id, gmail_message_id, from_email, to_json)
+            VALUES (2, 2, 'elsewhere', 'hello@stratechery.com', '[]'),
+                   (2, 2, 'other-sent', 'other@example.com', '[{"email":"hello@stratechery.com"}]');
+        UPDATE messages SET from_email = 'BRUNO@example.com', is_draft = 1,
+               to_json = 'malformed', bcc_json = '[{"email":" HELLO@stratechery.com "}]'
+         WHERE gmail_message_id = 'old-0';
+        "#,
+    )
+    .unwrap();
+    let candidate = || unsub::store::candidate(&conn, id).unwrap().unwrap();
+    assert_eq!(candidate().messages_from_sender, 1);
+    assert!(!candidate().has_written_to_sender);
+
+    conn.execute(
+        "UPDATE messages SET is_draft = 0 WHERE gmail_message_id = 'old-0'",
+        [],
+    )
+    .unwrap();
+    assert!(candidate().has_written_to_sender);
+    conn.execute(
+        "UPDATE messages SET cc_json = bcc_json, bcc_json = '[]' WHERE gmail_message_id = 'old-0'",
+        [],
+    )
+    .unwrap();
+    assert!(candidate().has_written_to_sender);
+}
+
+#[test]
 fn a_sender_he_has_written_to_is_established_even_on_one_message() {
     let db = Db::open_in_memory().unwrap();
     db.write(sync_queries::ensure_schema).unwrap();
