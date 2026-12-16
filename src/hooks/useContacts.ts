@@ -22,19 +22,20 @@ import { contactsFrom, loadSent, type Contact } from "@/lib/contacts";
  * `loadSent()` is read once per rebuild rather than subscribed to: the list it
  * returns only changes when a message is sent, and sending closes the composer.
  */
-export function useContacts(): Contact[] {
+export function useContacts(enabled: boolean): Contact[] {
   const { allThreads, events, detail, accounts, addressBook } = useMach();
 
-  return useMemo(
-    () =>
-      contactsFrom({
-        indexed: addressBook,
-        threads: allThreads,
-        events,
-        detail,
-        accounts,
-        sent: loadSent(),
-      }),
-    [addressBook, allThreads, events, detail, accounts],
-  );
+  // All three consumers stay mounted while reading mail. Rebuild the
+  // thousands of entries only when a field can actually offer completions.
+  return useMemo(() => {
+    if (!enabled) return [];
+    return contactsFrom({
+      indexed: addressBook,
+      threads: allThreads,
+      events,
+      detail,
+      accounts,
+      sent: loadSent(),
+    });
+  }, [enabled, addressBook, allThreads, events, detail, accounts]);
 }

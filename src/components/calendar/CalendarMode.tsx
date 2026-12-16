@@ -1,5 +1,5 @@
 import { AlertTriangle, ChevronLeft, ChevronRight, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CalendarEvent, CalendarId, EventId, Rsvp } from "@/types";
 import { useKeyBindings } from "@/hooks/useKeymap";
 import { useMach, viewRange, type CalendarView } from "@/hooks/useMach";
@@ -93,21 +93,73 @@ const DEFAULT_SETTINGS: CalendarSettings = {
   showWeekends: true,
 };
 
+type Mach = ReturnType<typeof useMach>;
+type CalendarInputs = Pick<
+  Mach,
+  "dispatch" | "accounts" | "calendars" | "events" | "visibleEvents" | "selectedEvent" | "calendarById"
+> & {
+  ui: Pick<Mach["ui"], "mode" | "paletteOpen" | "anchor" | "calendarView" | "eventId" | "hiddenCalendars">;
+  actions: Pick<Mach["actions"], "setCalendarView" | "shiftPeriod" | "goToday" | "execute" | "setStatus" | "undo">;
+};
+
+// Both modes stay mounted to preserve scroll and selection. Subscribe here so
+// mail cursor moves and sync progress don't redraw every day and event.
 export function CalendarMode() {
-  const {
-    ui,
-    dispatch,
-    actions,
-    accounts,
-    calendars,
-    events: allEvents,
-    visibleEvents,
-    selectedEvent,
-    calendarById,
-  } = useMach();
+  const mach = useMach();
+  const { mode, paletteOpen, anchor, calendarView, eventId, hiddenCalendars } = mach.ui;
+  const ui = useMemo(
+    () => ({ mode, paletteOpen, anchor, calendarView, eventId, hiddenCalendars }),
+    [mode, paletteOpen, anchor, calendarView, eventId, hiddenCalendars],
+  );
+  // As in ThreadList, the handlers must call the latest actions even when
+  // their identities changed only because a different message was opened.
+  const latest = useRef(mach.actions);
+  latest.current = mach.actions;
+  const actions = useMemo<CalendarInputs["actions"]>(
+    () => ({
+      setCalendarView: (view) => latest.current.setCalendarView(view),
+      shiftPeriod: (delta) => latest.current.shiftPeriod(delta),
+      goToday: () => latest.current.goToday(),
+      execute: (command, options) => latest.current.execute(command, options),
+      setStatus: (message, tone) => latest.current.setStatus(message, tone),
+      undo: () => latest.current.undo(),
+    }),
+    [],
+  );
+
+  return (
+    <CalendarSurface
+      ui={ui}
+      actions={actions}
+      dispatch={mach.dispatch}
+      accounts={mach.accounts}
+      calendars={mach.calendars}
+      events={mach.events}
+      visibleEvents={mach.visibleEvents}
+      selectedEvent={mach.selectedEvent}
+      calendarById={mach.calendarById}
+    />
+  );
+}
+
+function CalendarEventModal(props: React.ComponentProps<typeof EventModal>) {
+  const contacts = useContacts(props.target !== null);
+  return <EventModal {...props} contacts={contacts} />;
+}
+
+const CalendarSurface = memo(function CalendarSurface({
+  ui,
+  dispatch,
+  actions,
+  accounts,
+  calendars,
+  events: allEvents,
+  visibleEvents,
+  selectedEvent,
+  calendarById,
+}: CalendarInputs) {
   const dark = useIsDark();
   const prefs = usePreferences();
-  const contacts = useContacts();
 
   const [settings, setSettings] = useState<CalendarSettings>(() => loadSettings());
   /*
@@ -1647,7 +1699,7 @@ export function CalendarMode() {
         </CalendarContextMenu>
       </div>
 
-      <EventModal
+      <CalendarEventModal
         target={modal}
         calendars={calendars}
         accounts={accounts}
@@ -1659,7 +1711,6 @@ export function CalendarMode() {
         canEdit={modalEvent ? editable(modalEvent) : true}
         error={failure?.message ?? null}
         busy={busy}
-        contacts={contacts}
         onClose={closeModal}
         onSave={saveForm}
         onDelete={(scope, notify) => modalEvent && deleteEvent(modalEvent.id, scope, notify)}
@@ -1677,7 +1728,7 @@ export function CalendarMode() {
       />
     </div>
   );
-}
+});
 
 function loadSettings(): CalendarSettings {
   try {

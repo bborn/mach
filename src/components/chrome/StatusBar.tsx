@@ -1,5 +1,5 @@
 import { usePendingSequence } from "@/hooks/useKeymap";
-import { useMach } from "@/hooks/useMach";
+import { useMach, useMachSync } from "@/hooks/useMach";
 import { formatBinding } from "@/lib/keymap";
 import { SyncIndicator } from "./SyncIndicator";
 
@@ -51,7 +51,8 @@ import { SyncIndicator } from "./SyncIndicator";
  * control. Both were a second copy of a number already on screen.
  */
 export function StatusBar() {
-  const { ui, live, progress } = useMach();
+  const { ui, live } = useMach();
+  const { progress } = useMachSync();
   const pending = usePendingSequence();
   const selected = ui.mode === "mail" ? ui.selection.ids.length : 0;
   const syncing = progress.active || progress.errors.length > 0;

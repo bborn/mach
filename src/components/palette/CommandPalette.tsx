@@ -164,7 +164,7 @@ export function CommandPalette() {
   // People come from what is loaded, not from a directory: the addresses you
   // have actually corresponded with are the ones worth ranking. The same index
   // the composer's To field completes from — one address book, not two.
-  const contacts = useContacts();
+  const contacts = useContacts(ui.paletteOpen);
   const people = useMemo<Participant[]>(
     () => contacts.map((contact) => ({ name: contact.name ?? contact.email, email: contact.email })),
     [contacts],

@@ -18,7 +18,7 @@
 
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeymapProvider, useKeymap } from "@/hooks/useKeymap";
 import type { Keymap } from "@/lib/keymap";
 import { MachProvider, useMach, type MachActions } from "@/hooks/useMach";
@@ -32,6 +32,8 @@ import {
 } from "@/lib/data";
 import type { Account, Calendar, CalendarEvent, EventId } from "@/types";
 import { CalendarMode } from "./CalendarMode";
+import * as grid from "./TimeGrid";
+import * as contacts from "@/lib/contacts";
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -162,6 +164,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  vi.restoreAllMocks();
   container.remove();
   setDataSource(fixtureSource);
 });
@@ -211,6 +214,25 @@ async function select(eventId: EventId | null) {
   await act(async () => probe().dispatch({ type: "event", eventId }));
   await flush();
 }
+
+it("keeps the calendar mounted without repainting it or ranking contacts on a mail selection", async () => {
+  const renders = vi.spyOn(grid, "TimeGrid");
+  const book = vi.spyOn(contacts, "contactsFrom");
+  await mount([]);
+  expect(renders).toHaveBeenCalled();
+  await act(async () => probe().actions.setMode("mail"));
+  renders.mockClear();
+  book.mockClear();
+  await act(async () => probe().actions.selectThread(123));
+  await flush();
+  expect(renders).not.toHaveBeenCalled();
+  expect(book).not.toHaveBeenCalled();
+
+  await act(async () => probe().actions.setMode("calendar"));
+  await press("ArrowRight");
+  expect(latest().anchor).toBe(NOON + WEEK);
+  expect(renders).toHaveBeenCalled();
+});
 
 describe("⇧← and ⇧→ on the calendar", () => {
   it("moves the selected event a day, and leaves the range where it was", async () => {

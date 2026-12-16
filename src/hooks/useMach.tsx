@@ -56,6 +56,7 @@ import {
   settledPendingEvents,
   INBOX,
   READ_GUESS,
+  UNREAD,
   type EventGuesses,
   type Guesses,
   type PendingEvent,
@@ -378,7 +379,7 @@ type UiAction =
    * Move the cursor. `keepAnchor` is what ⇧J/⇧K set: the cursor moves but the
    * range being dragged still grows from where shift was first pressed.
    */
-  | { type: "thread"; threadId: ThreadId | null; keepAnchor?: boolean }
+  | { type: "thread"; threadId: ThreadId | null; keepAnchor?: boolean; alreadyRead?: boolean }
   | { type: "selection"; selection: Selection }
   | { type: "focus"; focus: MailFocus }
   | { type: "railIndex"; index: number }
@@ -549,7 +550,7 @@ export function uiReducer(state: UiState, action: UiAction): UiState {
         // same map that command's own guess lands in, so the two cannot
         // disagree and the reading of it is retired by the one rule.
         guesses:
-          action.threadId !== null && !(action.threadId in state.guesses)
+          action.threadId !== null && !action.alreadyRead && !(action.threadId in state.guesses)
             ? { ...state.guesses, [action.threadId]: READ_GUESS }
             : state.guesses,
         // Moving the cursor re-points the anchor without selecting anything:
@@ -716,8 +717,6 @@ interface MachValue {
   selectedEvent: CalendarEvent | null;
   /** Which of the four empty/loading situations the mail pane is in. */
   state: MailboxState;
-  sync: SyncStatus | null;
-  progress: SyncProgress;
   /** `true` when the app is talking to Rust, `false` on fixture data. */
   live: boolean;
   hasMore: boolean;
@@ -921,6 +920,16 @@ export interface MachActions {
 
 const MachContext = createContext<MachValue | null>(null);
 
+// A pass emits progress for each account and batch. Only the status displays
+// need every tick. Keep those updates off the context the entire window reads.
+const SyncContext = createContext<{ sync: SyncStatus | null; progress: SyncProgress } | null>(null);
+
+export function useMachSync() {
+  const value = useContext(SyncContext);
+  if (!value) throw new Error("useMachSync must be used inside <MachProvider>");
+  return value;
+}
+
 /** How far either side of the anchor the calendar keeps events loaded. */
 const CALENDAR_WINDOW = 60 * DAY;
 
@@ -966,8 +975,12 @@ export function MachProvider({ children }: { children: ReactNode }) {
   const [labels, setLabels] = useState<Label[]>([]);
   const [calendars, setCalendars] = useState<Calendar[]>([]);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
-  const [detail, setDetail] = useState<ThreadDetail | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
+  // Keep the last conversation on screen until the next read settles. A
+  // missing or failed read also settles the selected id. Deriving loading
+  // here avoids a second provider-wide render just to announce the read.
+  const [loaded, setLoaded] = useState<{ id: ThreadId; detail: ThreadDetail | null } | null>(null);
+  const detail = loaded?.detail ?? null;
+  const detailLoading = ui.threadId !== null && ui.threadId !== loaded?.id;
   /**
    * Drafts that have been queued and whose mirror row the store has not dropped
    * yet — the same guess `lib/projection.ts` makes about a list row, made about
@@ -1057,6 +1070,15 @@ export function MachProvider({ children }: { children: ReactNode }) {
           recordUndo(undoRef.current, action.status.message, action.status.undo, Date.now()),
         );
       }
+      // Opening already-read mail used to add a read guess and immediately
+      // retire it. Both updates rebuilt the whole list and unread badges.
+      if (action.type === "thread" && action.threadId !== null) {
+        const row = threadsRef.current.find((thread) => thread.id === action.threadId);
+        if (row && !row.unread && !row.labelIds.includes(UNREAD)) {
+          dispatchUi({ ...action, alreadyRead: true });
+          return;
+        }
+      }
       dispatchUi(action);
     },
     [commitUndo],
@@ -1071,9 +1093,8 @@ export function MachProvider({ children }: { children: ReactNode }) {
    *
    * A ref rather than a dependency, so `run` — and therefore every action built
    * on it — is not rebuilt on each of the sixty-row pages the stream appends.
-   * Only two commands read it at all: `unarchive` and `untrash` carrying the
-   * exact label set undo restores, which has to be diffed against what the row
-   * has now to become a delta.
+   * Opening a conversation checks its read state here. Undo also needs
+   * the current labels to work out which ones need restoring.
    */
   const threadsRef = useRef(stream.threads);
   threadsRef.current = stream.threads;
@@ -1289,28 +1310,18 @@ export function MachProvider({ children }: { children: ReactNode }) {
     };
   }, [reloadKey, scheduleRefresh]);
 
-  // Which conversation the pane is currently showing, so a refetch of the same
-  // one can be silent. A ref rather than state: nothing renders from it.
-  const shownThread = useRef<ThreadId | null>(null);
   useEffect(() => {
-    if (ui.threadId === null) {
-      shownThread.current = null;
-      setDetail(null);
-      setDetailLoading(false);
+    const id = ui.threadId;
+    if (id === null) {
+      setLoaded(null);
       return;
     }
     let live = true;
-    // Only a *different* conversation is worth a loading state. A background
-    // refetch of the one already on screen must not blank it and put it back
-    // — the pane would flash on every sync pass.
-    if (shownThread.current !== ui.threadId) setDetailLoading(true);
-    shownThread.current = ui.threadId;
     void getDataSource()
-      .getThread(ui.threadId)
+      .getThread(id)
       .then((d) => {
         if (!live) return;
-        setDetail(d);
-        setDetailLoading(false);
+        setLoaded({ id, detail: d });
         // A guess stops being a guess when the store agrees with it. Retiring on
         // the refetch rather than on a timer is what keeps ⌘Z honest: while the
         // row is still there, the guess is still hiding it.
@@ -1327,8 +1338,7 @@ export function MachProvider({ children }: { children: ReactNode }) {
       })
       .catch(() => {
         if (!live) return;
-        setDetail(null);
-        setDetailLoading(false);
+        setLoaded({ id, detail: null });
       });
     return () => {
       live = false;
@@ -2114,6 +2124,9 @@ export function MachProvider({ children }: { children: ReactNode }) {
     );
   }, [detail, run]);
 
+  // Once the list has rows, only a configuration failure can override it.
+  // Empty mailboxes still need the full status for errors and first sync.
+  const mailboxSync = visibleThreads.length > 0 && sync?.configured ? null : sync;
   const state = useMemo(
     () =>
       mailboxState({
@@ -2121,7 +2134,7 @@ export function MachProvider({ children }: { children: ReactNode }) {
         error: bootError ?? stream.error,
         accountCount: accounts.length,
         threadCount: visibleThreads.length,
-        sync,
+        sync: mailboxSync,
         filtered: ui.accountId !== null || ui.labelId !== "INBOX",
       }),
     [
@@ -2131,13 +2144,13 @@ export function MachProvider({ children }: { children: ReactNode }) {
       bootError,
       accounts.length,
       visibleThreads.length,
-      sync,
+      mailboxSync,
       ui.accountId,
       ui.labelId,
     ],
   );
 
-  const progress = useMemo(() => syncProgress(sync), [sync]);
+  const syncValue = useMemo(() => ({ sync, progress: syncProgress(sync) }), [sync]);
 
   const actions = useMemo<MachActions>(() => {
     const selectAt = (index: number) => {
@@ -2691,7 +2704,8 @@ export function MachProvider({ children }: { children: ReactNode }) {
 
   const uiWithOverlays = useMemo(() => ({ ...ui, overlays }), [ui, overlays]);
 
-  const value: MachValue = {
+  const live = getDataSource().kind === "tauri";
+  const value = useMemo<MachValue>(() => ({
     // The reducer's state plus the one field it does not own — see `UiState`.
     ui: uiWithOverlays,
     accounts,
@@ -2715,9 +2729,7 @@ export function MachProvider({ children }: { children: ReactNode }) {
     isRowSelected,
     selectedEvent,
     state,
-    sync,
-    progress,
-    live: getDataSource().kind === "tauri",
+    live,
     hasMore: stream.hasMore,
     loadingMore: stream.loadingMore,
     undoState,
@@ -2726,9 +2738,43 @@ export function MachProvider({ children }: { children: ReactNode }) {
     isUnread,
     dispatch,
     actions,
-  };
+  }), [
+    uiWithOverlays,
+    accounts,
+    labels,
+    calendars,
+    allThreads,
+    visibleThreads,
+    visibleEvents,
+    projectedEvents,
+    visibleDetail,
+    detailLoading,
+    addressBook,
+    favorites,
+    viewFavorite,
+    threadFavorite,
+    isFavorite,
+    selectedIndex,
+    commandTargetIds,
+    isRowSelected,
+    selectedEvent,
+    state,
+    live,
+    stream.hasMore,
+    stream.loadingMore,
+    undoState,
+    accountById,
+    calendarById,
+    isUnread,
+    dispatch,
+    actions,
+  ]);
 
-  return <MachContext.Provider value={value}>{children}</MachContext.Provider>;
+  return (
+    <SyncContext.Provider value={syncValue}>
+      <MachContext.Provider value={value}>{children}</MachContext.Provider>
+    </SyncContext.Provider>
+  );
 }
 
 export function useMach(): MachValue {

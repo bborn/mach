@@ -159,7 +159,6 @@ const SEND_WATCHDOG_MS = 20_000;
 export function ComposerDock() {
   const { ui, detail, accounts, actions } = useMach();
   const prefs = usePreferences();
-  const contacts = useContacts();
   const threadId = ui.threadId;
   const active = ui.mode === "mail" && !ui.paletteOpen;
 
@@ -1080,6 +1079,7 @@ export function ComposerDock() {
    * it: they belong to a composer that is actually in the dock.
    */
   const visible = visibleComposer(draft, threadId);
+  const contacts = useContacts(visible !== null);
   const poppedOut = visible !== null && isPoppedOut(popped, visible.id);
   const docked = visible !== null && composerPlacement(visible.kind, poppedOut) === "dock";
 

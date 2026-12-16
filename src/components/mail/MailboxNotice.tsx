@@ -1,4 +1,4 @@
-import { useMach } from "@/hooks/useMach";
+import { useMach, useMachSync } from "@/hooks/useMach";
 import { Button } from "@/components/ui/button";
 import { SyncBar } from "@/components/chrome/SyncIndicator";
 import { mailboxName } from "@/lib/mailboxes";
@@ -27,7 +27,8 @@ import { mailboxName } from "@/lib/mailboxes";
  * messages was offering a progress bar for a backfill that finished months ago.
  */
 export function MailboxNotice() {
-  const { state, actions, labels, ui, progress } = useMach();
+  const { state, actions, labels, ui } = useMach();
+  const { progress } = useMachSync();
   // `mailboxName`, not the stored `name`: Gmail's own name for its system
   // labels is the id, so reading the row directly put "Nothing in TRASH." on
   // screen. The rail and the list header have always gone through here.

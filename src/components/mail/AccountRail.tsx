@@ -17,6 +17,8 @@ import { useInboxUnread } from "./use-inbox-unread";
 import { useMailboxCounts } from "./use-mailbox-counts";
 import { useUnsent } from "./use-unsent";
 
+const EMPTY_SECTIONS: RailSection[] = [];
+
 /**
  * The rail is a tree, and trees are navigable.
  *
@@ -50,13 +52,16 @@ export function AccountRail() {
    * its folded groups here; this is the same mechanism, not a second one.
    */
   const { session, remember } = useUiSession();
-  const collapsed = session.collapsedRailSections ?? [];
-  const toggleSection = (section: RailSection) =>
-    remember({
-      collapsedRailSections: collapsed.includes(section)
-        ? collapsed.filter((id) => id !== section)
-        : [...collapsed, section],
-    });
+  const collapsed = session.collapsedRailSections ?? EMPTY_SECTIONS;
+  const toggleSection = useCallback(
+    (section: RailSection) =>
+      remember({
+        collapsedRailSections: collapsed.includes(section)
+          ? collapsed.filter((id) => id !== section)
+          : [...collapsed, section],
+      }),
+    [collapsed, remember],
+  );
 
   /* ------------------------------------------------------------- the width */
 
@@ -129,6 +134,13 @@ export function AccountRail() {
     [labels, inboxId],
   );
 
+  // Only pinned conversations can change the active row. Keep the callbacks
+  // current without rebuilding every row and tooltip as the mail cursor moves.
+  const latest = useRef(actions);
+  latest.current = actions;
+  const favoriteThread = favorites.some((f) => f.kind === "thread" && f.threadId === ui.threadId)
+    ? ui.threadId
+    : null;
   const items = useMemo<RailItem[]>(
     () =>
       railItems(
@@ -139,7 +151,7 @@ export function AccountRail() {
           accountId: ui.accountId,
           labelId: ui.labelId,
           inboxId,
-          threadId: ui.threadId,
+          threadId: favoriteThread,
           unread,
           counts,
           unsent: failed.length,
@@ -151,15 +163,12 @@ export function AccountRail() {
             dispatch({ type: "label", labelId });
           },
           openLabel: (labelId) => dispatch({ type: "label", labelId }),
-          openFavorite: (favorite) => actions.openFavorite(favorite),
-          unfavorite: (key) => actions.unfavorite(key),
+          openFavorite: (favorite) => latest.current.openFavorite(favorite),
+          unfavorite: (key) => latest.current.unfavorite(key),
           toggle: toggleSection,
-          openUnsent: () => actions.setUnsent(true),
+          openUnsent: () => latest.current.setUnsent(true),
         },
       ),
-    // `toggleSection` is rebuilt every render but closes over nothing except
-    // `collapsed` and the store's own setter, so `collapsed` is the dependency
-    // that actually decides both which rows exist and what folding one does.
     [
       accounts,
       mailboxes,
@@ -171,9 +180,9 @@ export function AccountRail() {
       ui.accountId,
       ui.labelId,
       inboxId,
-      ui.threadId,
+      favoriteThread,
       dispatch,
-      actions,
+      toggleSection,
     ],
   );
 
@@ -329,6 +338,22 @@ export function AccountRail() {
     },
   ]);
 
+  const rows = useMemo(
+    () => items.map((item, index) => {
+      const section = item.section;
+      return (
+        <RailRow
+          key={item.key}
+          item={item}
+          index={index}
+          focused={index === focusedIndex}
+          onToggle={section ? () => toggleSection(section) : undefined}
+        />
+      );
+    }),
+    [items, focusedIndex, toggleSection],
+  );
+
   // `flex-none` overrides ScrollArea's own `flex-1`: the rail is a column of a
   // width somebody chose, not a stretching one. `w-rail` reads `--rail-width`,
   // which the layout effect above keeps at that width.
@@ -340,18 +365,7 @@ export function AccountRail() {
         aria-label="Mailboxes"
         className="w-rail flex-none border-r border-border bg-surface"
       >
-        {items.map((item, index) => {
-          const section = item.section;
-          return (
-            <RailRow
-              key={item.key}
-              item={item}
-              index={index}
-              focused={index === focusedIndex}
-              onToggle={section ? () => toggleSection(section) : undefined}
-            />
-          );
-        })}
+        {rows}
         <div className="h-3" />
       </ScrollArea>
       {/* The pane is to its left, so it straddles the border the rail already

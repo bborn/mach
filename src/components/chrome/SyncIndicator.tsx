@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { useMach } from "@/hooks/useMach";
+import { useMach, useMachSync } from "@/hooks/useMach";
 import { forcedSyncInFlight, subscribeForcedSync } from "@/lib/force-sync";
 import type { SyncFailure, SyncProgress } from "@/lib/mailbox-state";
 import { openPreferences } from "@/components/prefs/palette";
@@ -37,7 +37,8 @@ import { SYNC_DETAIL_EVENT, syncDetailResolver } from "./sync-detail";
  * panel.
  */
 export function SyncIndicator() {
-  const { progress, sync, actions } = useMach();
+  const { actions } = useMach();
+  const { progress, sync } = useMachSync();
   const [open, setOpen] = useState(false);
   const syncing = useSyncExternalStore(
     subscribeForcedSync,

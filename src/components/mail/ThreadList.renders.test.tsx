@@ -26,9 +26,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeymapProvider } from "@/hooks/useKeymap";
-import { MachProvider, useMach, type MachActions } from "@/hooks/useMach";
+import { useContacts } from "@/hooks/useContacts";
+import { MachProvider, useMach, useMachSync, type MachActions } from "@/hooks/useMach";
 import { fixtureSource, setDataSource, type MachDataSource } from "@/lib/data";
-import type { Thread } from "@/types";
+import type { SyncStatus, Thread } from "@/types";
 
 /**
  * The real row, counted.
@@ -180,6 +181,78 @@ async function flush() {
 }
 
 describe("moving the cursor through a mailbox", () => {
+  it("skips a redundant read guess and builds contacts when the palette opens", async () => {
+    const data = source();
+    data.getThread = async () => null;
+    setDataSource(data);
+    const frames: { loading: boolean; guessed: boolean; contacts: number }[] = [];
+    function Selection() {
+      const { ui, detailLoading } = useMach();
+      const contacts = useContacts(ui.paletteOpen);
+      if (ui.threadId === 1) {
+        frames.push({ loading: detailLoading, guessed: 1 in ui.guesses, contacts: contacts.length });
+      }
+      return null;
+    }
+    await act(async () => {
+      root.render(
+        <KeymapProvider>
+          <MachProvider>
+            <Probe />
+            <Selection />
+          </MachProvider>
+        </KeymapProvider>,
+      );
+    });
+    await flush();
+    const probe = () => (window as unknown as { probe: MachActions }).probe;
+    await act(async () => probe().selectThread(1));
+    await flush();
+    expect(frames).toEqual([
+      { loading: true, guessed: false, contacts: 0 },
+      { loading: false, guessed: false, contacts: 0 },
+    ]);
+    await act(async () => probe().setPalette(true));
+    expect(frames[frames.length - 1]!.contacts).toBeGreaterThan(0);
+  });
+
+  it("updates progress without redrawing a populated mailbox, but still reports configuration errors", async () => {
+    let push!: (status: SyncStatus) => void;
+    const data = source();
+    data.onSyncStatus = async (handler) => {
+      push = handler;
+      return () => {};
+    };
+    setDataSource(data);
+    const mailbox = vi.fn();
+    function Mailbox() {
+      mailbox(useMach().state.kind);
+      return null;
+    }
+    function Progress() {
+      return <span>{useMachSync().sync?.lastPassStartedAt}</span>;
+    }
+    await act(async () => {
+      root.render(
+        <KeymapProvider>
+          <MachProvider>
+            <Mailbox />
+            <Progress />
+          </MachProvider>
+        </KeymapProvider>,
+      );
+    });
+    await flush();
+    expect(mailbox).toHaveBeenLastCalledWith("ready");
+    mailbox.mockClear();
+    const status = await data.syncStatus();
+    await act(async () => push({ ...status, lastPassStartedAt: 123 }));
+    expect(container.textContent).toBe("123");
+    expect(mailbox).not.toHaveBeenCalled();
+    await act(async () => push({ ...status, configured: false }));
+    expect(mailbox).toHaveBeenLastCalledWith("notConfigured");
+  });
+
   it("re-renders the two rows the cursor left and arrived at, and no others", async () => {
     setDataSource(source());
     await act(async () => {

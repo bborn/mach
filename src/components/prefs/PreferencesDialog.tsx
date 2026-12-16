@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { Account } from "@/types";
 import { useKeyBindings } from "@/hooks/useKeymap";
-import { useMach } from "@/hooks/useMach";
+import { useMach, useMachSync } from "@/hooks/useMach";
 import { getDataSource } from "@/lib/data";
 import { registerResolver } from "@/lib/palette/resolver";
 import { anyPopupOpen } from "@/lib/popups";
@@ -226,7 +226,8 @@ const GMAIL_FILTER_SETTINGS = "https://mail.google.com/mail/u/0/#settings/filter
 
 export function PreferencesDialog() {
   const { prefs, set } = usePreferencesStore();
-  const { accounts, actions, sync } = useMach();
+  const { accounts, actions } = useMach();
+  const { sync } = useMachSync();
   const [open, setOpen] = useState(false);
   const [section, setSection] = useState<SectionId>("accounts");
   // Which account is one keystroke from being deleted, if any. Held here rather
