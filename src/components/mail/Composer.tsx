@@ -1,3 +1,4 @@
+import { ModSlot } from "@/lib/mod-slots";
 import {
   useCallback,
   useEffect,
@@ -1064,6 +1065,7 @@ export function Composer({
               : "text-faint-foreground",
           )}
         >
+          {import.meta.env.DEV && <ModSlot name="composer" data={draft} />}
           {asking === "discard" ? (
             /*
               Not where the pointer is. It has just clicked `discard`, a third

@@ -1,3 +1,4 @@
+import { ModSlot } from "@/lib/mod-slots";
 import { Check, Paperclip, Star } from "lucide-react";
 import { memo, type MouseEvent } from "react";
 import type { Thread, ThreadId } from "@/types";
@@ -127,6 +128,7 @@ export const ThreadRow = memo(function ThreadRow({
     <div
       role="option"
       aria-selected={checked || cursor}
+      data-mach="thread-row"
       data-thread-id={thread.id}
       data-checked={checked || undefined}
       onClick={(event) => onSelect(thread.id, modifiersOf(event))}
@@ -305,6 +307,7 @@ export const ThreadRow = memo(function ThreadRow({
           {thread.snippet}
         </div>
       </div>
+    {import.meta.env.DEV && <ModSlot name="thread-row" data={thread} />}
     </div>
   );
 });

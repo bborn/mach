@@ -28,6 +28,7 @@ export type CalendarId = string;
 export type ColorIndex = 1 | 2 | 3 | 4 | 5;
 
 export interface Account {
+  initials?: string;
   id: AccountId;
   email: string;
   /** Short human label used in the rail: "Northwind". */

@@ -12,6 +12,9 @@ Tauri v2 shell, Rust core, React + TypeScript UI, SQLite + FTS5 store. It talks
 to the Gmail and Google Calendar REST APIs directly over OAuth, and puts all
 your accounts in one list.
 
+I can also [change the app from inside my inbox](#customize-mach) with Codex,
+Claude Code or a few lines of JavaScript.
+
 ## What this is, and is not
 
 This is my mail client. I built it for me and put it up here in case it's useful
@@ -54,8 +57,9 @@ Working, and what I read my mail in every day:
 - New-mail notifications and a Dock badge, under a narrow rule: unread, in the
   inbox, not from you, and either in Gmail's Personal category or continuing a
   thread you have written to.
-- Preferences for theme, default account, per-account signatures, undo window,
-  send delay, week start, working hours and sync interval.
+- Preferences for theme, default account, account initials and colors,
+  per-account signatures, undo window, send delay, week start, working hours
+  and sync interval.
 - An in-app agent that runs on the Claude Code CLI by default and needs no API
   key. See [`docs/agent-backends.md`](docs/agent-backends.md).
 - Unsubscribe with `⇧⌘U`: archives the conversation and unsubscribes in the
@@ -83,6 +87,69 @@ view you were in, what you annotated, the commit you were on. Point a session at
 that directory and it can pick items up as you file them; that is how most of
 this got fixed. (`MACH_FEEDBACK_SINK=taskyou` sends them to my own task runner
 instead, which needs a `ty` binary you probably do not have.)
+
+## Customize Mach
+
+I wanted to see my next meeting while I was reading email. I have a few
+calendars, so the first pass showed me the same meeting four times.
+
+Here's the [mod I use now](docs/examples/upcoming-calendar-events.js). It shows
+the next five meetings in the sidebar, in their calendar colors. It skips
+all-day events and declined invitations, and folds together meetings with the
+same title, start and end time.
+
+![Mach showing five upcoming meetings in the mail sidebar beside a conversation. All accounts and messages shown are sample data.](assets/screenshots/upcoming-events.png)
+
+### Ask for a change
+
+In the macOS development app, **Option-click** the thing you want to change.
+Or open **Customize** with **⇧⌘M**. The panel stays beside your mail, so you
+can keep reading while the builder works.
+
+![Customize Mach with the mail sidebar selected and a request to show upcoming meetings in their calendar colors.](assets/screenshots/customize-chat.png)
+
+Drop or paste a screenshot if it helps. **Return** sends the request and
+**Shift-Return** adds a line. You can queue a follow-up while the builder is
+working, or close the panel. Click **Review mod** when the toast appears.
+Read the JavaScript, ask for another change or click **Apply mod**. It takes
+effect right away.
+
+### Other requests to try
+
+- “When I click a sender’s address, show me every email from them.”
+- “Add an Unread button next to Search and bind Option-U to it.”
+- “Put a word count beside the composer’s Send button.”
+- “Show the time until my next meeting in the title bar.”
+
+For account initials and colors, I added controls in **Preferences → Accounts**.
+The default initial comes from the domain. Most of my addresses start with
+the same thing.
+
+### Pick a builder or use your editor
+
+Install Node for the syntax check and sign in to the **Codex** or **Claude
+Code** CLI. Pick a default under **Preferences → Agent → Mod builder**, or
+switch in the panel for one request. The initial default is Codex. This
+setting is separate from the mail agent.
+
+The selected CLI gets your request, recent turns with that provider and any
+images you attach. If you pick an element, Mach sends its selector without
+its text. If you're editing a mod, Mach includes its source. Check screenshots
+for private mail.
+
+**Customize → Mods → Open folder** opens `~/.config/mach/mods`. I can also
+point an outside coding agent at that folder or drop in a file myself. Save
+the [calendar example](docs/examples/upcoming-calendar-events.js) there as
+`upcoming-calendar-events.js` and click **Enable**. Subsequent saves reload
+automatically. The [mod API](docs/mods.md) covers live data, commands, and
+places to add controls. Mach copies it to `MACH.md` in that folder.
+
+**Only enable code you trust.** Personal mods and future edits run with the
+same access as the mail window. For third-party code, use
+[sandboxed plugins](PLUGINS.md). **Disable** unloads a mod, **Restore** brings
+back the last version saved through Mach, and **Delete** moves it to the Mac
+Trash and clears its approval and backup. Set `MACH_SAFE_MODE=1` at launch
+to skip all personal mods.
 
 ## You must bring your own Google OAuth app
 

@@ -17,6 +17,7 @@
  * Nesting the accounts under Inbox says it outright.
  */
 
+import { AccountBadge } from "./AccountBadge";
 import {
   Archive,
   Bookmark,
@@ -173,7 +174,7 @@ export function railItems(input: RailInput, on: RailHandlers): RailItem[] {
     // mailbox, change the account — and both are worth having.
     active: atInbox && accountId === account.id,
     activate: () => on.open(account.id, inboxId),
-    leading: null,
+    leading: <AccountBadge account={account} />,
     // The full address, not the local part. With five accounts the bit before
     // the @ is often identical across them, which makes the rail ambiguous
     // exactly when it matters most.

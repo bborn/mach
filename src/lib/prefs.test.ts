@@ -43,11 +43,20 @@ describe("parsePreferences", () => {
     }
   });
 
+  it("keeps mod generation independent from the mail agent", () => {
+    expect(parsePreferences({ agentBackend: "claudeCli" }).builderProvider).toBe("codex");
+    expect(parsePreferences({ builderProvider: "claudeCli" }).agentBackend).toBe("auto");
+    for (const builderProvider of ["command", "constructor", null, 0]) {
+      expect(parsePreferences({ builderProvider }).builderProvider).toBe("codex");
+    }
+  });
+
   it("reads a fully populated store", () => {
     expect(
       parsePreferences({
         defaultAccountId: 7,
         signatures: { "7": "— Bruno" },
+        accountAppearance: { "work@example.org": { initials: "WK", colorIndex: 4 } },
         theme: "dark",
         syncIntervalSeconds: 300,
         undoWindowSeconds: 45,
@@ -57,6 +66,7 @@ describe("parsePreferences", () => {
         notificationsEnabled: false,
         notificationAccounts: { "7": false },
         badgeEnabled: false,
+        builderProvider: "claudeCli",
         agentBackend: "claudeCli",
         agentModel: "opus",
         agentCommand: "/usr/local/bin/my-agent",
@@ -65,6 +75,7 @@ describe("parsePreferences", () => {
     ).toEqual({
       defaultAccountId: 7,
       signatures: { "7": "— Bruno" },
+      accountAppearance: { "work@example.org": { initials: "WK", colorIndex: 4 } },
       theme: "dark",
       syncIntervalSeconds: 300,
       undoWindowSeconds: 45,
@@ -74,6 +85,7 @@ describe("parsePreferences", () => {
       notificationsEnabled: false,
       notificationAccounts: { "7": false },
       badgeEnabled: false,
+      builderProvider: "claudeCli",
       agentBackend: "claudeCli",
       agentModel: "opus",
       agentCommand: "/usr/local/bin/my-agent",

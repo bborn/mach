@@ -359,6 +359,7 @@ pub fn run() {
             ipc::notify::notification_pending_open,
             ipc::feedback::submit_feedback,
             ipc::feedback::capture_window,
+            ipc::builder::mach_build,
             ipc::handoff::handoff_targets,
             ipc::handoff::handoff_save_targets,
             ipc::handoff::handoff_pick_directory,

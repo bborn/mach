@@ -85,6 +85,7 @@ commands.allow = [
   # ⌘K → Send feedback.
   "submit_feedback",
   "capture_window",
+  "mach_build",
   # Handoff, and its terminal sessions.
   "handoff_targets",
   "handoff_save_targets",

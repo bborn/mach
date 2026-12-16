@@ -1,3 +1,4 @@
+import { ModSlot } from "@/lib/mod-slots";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Archive, Bookmark, Clock, CornerUpLeft, MailX, PencilLine, ShieldAlert } from "lucide-react";
 import { overlayOwnsKeyboard, useMach } from "@/hooks/useMach";
@@ -336,7 +337,7 @@ export function ReadingPane() {
         (`lockGutter` on the scroller below). The header sits outside it, so
         without this the subject would extend 10px past the body.
       */}
-      <header className="shrink-0 border-b border-border py-3 pl-5 pr-[calc(1.25rem+var(--scrollbar-size))]">
+      <header data-mach="reading-header" className="shrink-0 border-b border-border py-3 pl-5 pr-[calc(1.25rem+var(--scrollbar-size))]">
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
             {/* The one `text-title` in mail: what this pane is about. It was
@@ -432,6 +433,7 @@ export function ReadingPane() {
             </Button>
           </div>
         </div>
+      {import.meta.env.DEV && <ModSlot name="reading-header" data={thread} />}
       </header>
 
       <ScrollArea lockGutter>

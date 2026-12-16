@@ -92,14 +92,16 @@ hex = "0.4.3"
 tauri-plugin-notification = "2.3.3"
 portable-pty = "0.9"
 libc = "0.2.189"
+tempfile = "3"
 
 
 [target.'cfg(target_os = "macos")'.dependencies]
+notify = "7"
 # Keep the dev bundle identity hook. Mach handles clicks directly so that
 # ignored banners never start a delivered-notifications polling timer.
 mac-notification-sys = "0.6.13"
 dispatch2 = "0.3.1"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSDictionary", "NSObject", "NSString", "NSUUID", "NSUserNotification"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSDictionary", "NSError", "NSFileManager", "NSObject", "NSString", "NSURL", "NSUUID", "NSUserNotification"] }
 # Reading the scroll phase off the NSEvent, which is the one fact about a
 # trackpad swipe that no web engine forwards — see `scroll`. All three of these
 # are already in the tree underneath tao and wry, at these exact versions, so

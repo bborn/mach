@@ -249,9 +249,9 @@ export function MailMode() {
   ]);
 
   return (
-    <div className="flex h-full min-h-0">
+    <div data-mach="mail" className="flex h-full min-h-0">
       <AccountRail />
-      <Pane width={ui.listWidth} className="bg-background">
+      <Pane width={ui.listWidth} className="mail-thread-pane bg-background">
         {/* Search is a mode of this pane, not a screen of its own: it takes the
             list over while a query is live and hands it straight back when the
             query goes away. Its own keys (`/`, ⌘F) live inside it. */}

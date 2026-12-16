@@ -1,3 +1,4 @@
+import { ModSlot } from "@/lib/mod-slots";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import type { CalendarEvent } from "@/types";
 import type { ResizeEdge } from "@/lib/calendar-drag";
@@ -391,6 +392,7 @@ export function EventBlock({
           </>
         )}
 
+        {import.meta.env.DEV && <ModSlot name="calendar-event" data={event} />}
         {copies > 1 && <MergeMark count={copies} />}
       </button>
 
@@ -743,6 +745,7 @@ export function EventChip({
       <span className={cn("min-w-0 flex-1 truncate", paint.strikethrough && "line-through")}>
         {event.title}
       </span>
+      {import.meta.env.DEV && <ModSlot name="calendar-event" data={event} />}
       {copies > 1 && <MergeMark count={copies} />}
     </button>
   );

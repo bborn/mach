@@ -1,3 +1,4 @@
+import { ModSlot } from "@/lib/mod-slots";
 import { AlertTriangle, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CalendarEvent, CalendarId, EventId, Rsvp } from "@/types";
@@ -1512,8 +1513,8 @@ const CalendarSurface = memo(function CalendarSurface({
   const modalEvent = modal?.mode === "view" ? modal.event : null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <header className="flex h-8 shrink-0 items-center gap-2 border-b border-border px-2">
+    <div data-mach="calendar" className="flex h-full min-h-0 flex-col">
+      <header data-mach="calendar-header" className="flex h-8 shrink-0 items-center gap-2 border-b border-border px-2">
         <ShortcutTooltip label="Previous" keys="k">
           <Button size="icon" onClick={() => actions.shiftPeriod(-1)}>
             <ChevronLeft size={14} strokeWidth={1.75} />
@@ -1584,6 +1585,7 @@ const CalendarSurface = memo(function CalendarSurface({
             ))}
           </div>
         </div>
+      {import.meta.env.DEV && <ModSlot name="calendar-header" />}
       </header>
 
       {/* A write Google refused, said out loud and left on screen.

@@ -41,6 +41,7 @@
  *   | `notificationsEnabled` | Rust: `notify::plan`, before it decides anything |
  *   | `notificationAccounts` | Rust: `notify::plan`, per account |
  *   | `badgeEnabled` | Rust: `notify::badge`, on every recompute |
+ *   | `builderProvider` | Customize Mach, when a personal mod is requested |
  *   | `agentBackend` | Rust: `agent::backend`, when a session starts |
  *   | `agentModel` | Rust: `agent::backend`, likewise |
  *   | `agentCommand` | Rust: `agent::backend`, likewise |
@@ -64,6 +65,7 @@
  */
 
 import { isTauri } from "./ipc";
+import type { ColorIndex } from "@/types";
 
 /* -------------------------------------------------------------------------- */
 /* The model                                                                   */
@@ -85,6 +87,13 @@ export type Theme = "system" | "light" | "dark";
  */
 export type AgentBackend = "auto" | "claudeCli" | "anthropicApi" | "command";
 
+export const BUILDER_PROVIDERS = { codex: "Codex", claudeCli: "Claude Code" } as const;
+export type BuilderProvider = keyof typeof BUILDER_PROVIDERS;
+
+export function isBuilderProvider(value: unknown): value is BuilderProvider {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(BUILDER_PROVIDERS, value);
+}
+
 /** Sunday, Monday or Saturday — the three starts anybody actually uses. */
 export type WeekStart = 0 | 1 | 6;
 
@@ -105,6 +114,8 @@ export interface Preferences {
   defaultAccountId: number | null;
   /** Account id (as a string key) to plain-text signature. */
   signatures: Record<string, string>;
+  /** Email survives removing and adding the same account. */
+  accountAppearance: Record<string, { colorIndex?: ColorIndex; initials?: string }>;
   theme: Theme;
   syncIntervalSeconds: number;
   /**
@@ -143,6 +154,7 @@ export interface Preferences {
   notificationAccounts: Record<string, boolean>;
   /** The unread count on the Dock icon. */
   badgeEnabled: boolean;
+  builderProvider: BuilderProvider;
   agentBackend: AgentBackend;
   /**
    * A model id or alias, or `""` for the backend's own default.
@@ -173,6 +185,7 @@ export interface Preferences {
 export const DEFAULT_PREFERENCES: Preferences = {
   defaultAccountId: null,
   signatures: {},
+  accountAppearance: {},
   theme: "system",
   syncIntervalSeconds: 60,
   undoWindowSeconds: 20,
@@ -182,6 +195,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   notificationsEnabled: true,
   notificationAccounts: {},
   badgeEnabled: true,
+  builderProvider: "codex",
   agentBackend: "auto",
   agentModel: "",
   agentCommand: "",
@@ -245,6 +259,22 @@ function workingHours(value: unknown, fallback: WorkingHours): WorkingHours {
   return to > from ? { start: from, end: to } : fallback;
 }
 
+function accountAppearance(value: unknown): Preferences["accountAppearance"] {
+  const result: Preferences["accountAppearance"] = {};
+  if (!isRecord(value)) return result;
+  for (const [email, entry] of Object.entries(value)) {
+    if (!email.includes("@") || !isRecord(entry)) continue;
+    const { colorIndex, initials } = entry;
+    const appearance: Preferences["accountAppearance"][string] = {};
+    if (typeof colorIndex === "number" && Number.isInteger(colorIndex) && colorIndex >= 1 && colorIndex <= 5)
+      appearance.colorIndex = colorIndex as ColorIndex;
+    if (typeof initials === "string" && initials.trim())
+      appearance.initials = Array.from(initials.trim()).slice(0, 2).join("");
+    if (appearance.initials || appearance.colorIndex) result[email] = appearance;
+  }
+  return result;
+}
+
 /**
  * Signatures, keyed by account id, with anything that is not a string dropped.
  *
@@ -303,6 +333,7 @@ export function parsePreferences(raw: unknown): Preferences {
         ? accountId
         : null,
     signatures: signatures(source.signatures),
+    accountAppearance: accountAppearance(source.accountAppearance),
     theme: typeof source.theme === "string" && THEMES.has(source.theme)
       ? (source.theme as Theme)
       : d.theme,
@@ -321,6 +352,9 @@ export function parsePreferences(raw: unknown): Preferences {
     notificationsEnabled: flag(source.notificationsEnabled, d.notificationsEnabled),
     notificationAccounts: mutedAccounts(source.notificationAccounts),
     badgeEnabled: flag(source.badgeEnabled, d.badgeEnabled),
+    builderProvider: isBuilderProvider(source.builderProvider)
+      ? source.builderProvider
+      : d.builderProvider,
     agentBackend:
       typeof source.agentBackend === "string" && AGENT_BACKENDS.has(source.agentBackend)
         ? (source.agentBackend as AgentBackend)

@@ -43,6 +43,7 @@
 //! is allowed to hold a decision. `tests/ipc.rs` drives the plain functions.
 
 pub mod agent;
+pub mod builder;
 pub mod attachments;
 pub mod commands;
 pub mod compose;

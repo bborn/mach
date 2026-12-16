@@ -1,3 +1,4 @@
+import { ModSlot } from "@/lib/mod-slots";
 import { useEffect, useMemo, useState } from "react";
 import {
   ChevronDown,
@@ -148,6 +149,7 @@ export function ThreadMessage({
 
   return (
     <article
+      data-mach="message"
       {...{ [MESSAGE_ROW]: message.id }}
       {...(draft ? { [MESSAGE_DRAFT]: "" } : {})}
       data-draft={draft || undefined}
@@ -198,11 +200,11 @@ export function ThreadMessage({
               className="self-center"
             />
           )}
-          <span className="shrink-0 truncate text-body font-medium text-foreground">
+          <span data-mach="sender-name" className="shrink-0 truncate text-body font-medium text-foreground">
             {message.from.name}
           </span>
           {expanded && !draft ? (
-            <span className="min-w-0 flex-1 truncate text-micro text-faint-foreground">
+            <span data-mach="sender-address" className="min-w-0 flex-1 truncate text-micro text-faint-foreground">
               {message.from.email}
             </span>
           ) : (
@@ -335,6 +337,7 @@ export function ThreadMessage({
           </div>
         </div>
       )}
+    {import.meta.env.DEV && <ModSlot name="message" data={message} />}
     </article>
   );
 }

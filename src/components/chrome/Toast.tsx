@@ -255,10 +255,8 @@ export interface ToastLayerProps {
   /**
    * Cards that are not `ui.status`, stacked above it and outliving it.
    *
-   * One thing uses this and only in development: the held-update offer. It
-   * cannot be a status message because a status message is timed out by
-   * `useMach` in a few seconds and replaced by the next thing he does, and an
-   * offer he has not answered yet must still be there when he looks up.
+   * Held updates and completed mods both wait for a response. A new mailbox
+   * status must leave those offers visible.
    */
   children?: ReactNode;
 }
@@ -316,6 +314,7 @@ export function ToastLayer({
        * what is underneath is still clickable everywhere except the card's own
        * few hundred pixels.
        */
+      data-toast-stack=""
       className="pointer-events-none fixed bottom-9 right-3 z-30 flex flex-col items-end gap-1"
     >
       {/* Above the status card, because it is the one that stays. */}

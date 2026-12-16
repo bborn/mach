@@ -10,6 +10,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { publishAction } from "@/lib/mod-data";
 import { useKeymap } from "@/hooks/useKeymap";
 import type {
   Account,
@@ -971,7 +972,12 @@ export function MachProvider({ children }: { children: ReactNode }) {
    */
   const keymap = useKeymap();
   const overlays = useSyncExternalStore(keymap.subscribe, keymap.claims, keymap.claims);
-  const [accounts, setAccounts] = useState<Account[]>([]);
+  const prefs = usePreferences();
+  const [storedAccounts, setAccounts] = useState<Account[]>([]);
+  const accounts = useMemo(() => storedAccounts.map(account => {
+    const appearance = prefs.accountAppearance[account.email];
+    return appearance ? { ...account, ...appearance } : account;
+  }), [storedAccounts, prefs.accountAppearance]);
   const [labels, setLabels] = useState<Label[]>([]);
   const [calendars, setCalendars] = useState<Calendar[]>([]);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
@@ -1250,7 +1256,10 @@ export function MachProvider({ children }: { children: ReactNode }) {
         if (arrived) setEventsKey((key) => key + 1);
       })
       .then(keep);
-    void source.onThreadsChanged(scheduleRefresh).then(keep);
+    void source.onThreadsChanged(() => {
+      scheduleRefresh();
+      if (import.meta.env.DEV) publishAction({ kind: "threadsChanged" });
+    }).then(keep);
 
     /*
      * A snooze that came due and could not be woken.
@@ -1360,7 +1369,6 @@ export function MachProvider({ children }: { children: ReactNode }) {
    * thing; keeping `ui.theme` as a mirror is what keeps every existing reader
    * of it working.
    */
-  const prefs = usePreferences();
   useEffect(() => {
     if (prefs.theme !== ui.theme) dispatch({ type: "theme", theme: prefs.theme });
   }, [prefs.theme, ui.theme]);
@@ -1798,6 +1806,7 @@ export function MachProvider({ children }: { children: ReactNode }) {
       const recorded = options.quiet ? null : awaitable(unrecorded.current);
       try {
         const result = await getDataSource().execute(command);
+        if (import.meta.env.DEV && result.ok) publishAction(command);
         // A calendar command's whole effect is rows in the event window, and
         // nothing else refetches that window. Without this, `z` on a deleted
         // event puts it back on Google and in SQLite and leaves the grid empty —
@@ -2664,15 +2673,19 @@ export function MachProvider({ children }: { children: ReactNode }) {
         // follows the same signal the list already follows.
         mailboxCountsChanged();
       },
-      draftSent: (draftId) =>
-        setSentDrafts((current) => (current.has(draftId) ? current : new Set(current).add(draftId))),
-      draftRecalled: (draftId) =>
+      draftSent: (draftId) => {
+        if (import.meta.env.DEV) publishAction({ kind: "draftSent", draftId });
+        setSentDrafts((current) => (current.has(draftId) ? current : new Set(current).add(draftId)));
+      },
+      draftRecalled: (draftId) => {
+        if (import.meta.env.DEV) publishAction({ kind: "draftRecalled", draftId });
         setSentDrafts((current) => {
           if (!current.has(draftId)) return current;
           const next = new Set(current);
           next.delete(draftId);
           return next;
-        }),
+        });
+      },
       execute: (command, options) => run(command, options),
       reloadEvents: () => setEventsKey((k) => k + 1),
     };

@@ -1,3 +1,4 @@
+import { ModSlot } from "@/lib/mod-slots";
 import { Bookmark } from "lucide-react";
 import { useCallback, useEffect, useRef } from "react";
 import type { ThreadId } from "@/types";
@@ -88,7 +89,7 @@ export function ThreadList() {
 
   return (
     <>
-      <header className="group flex h-8 shrink-0 items-center gap-2 border-b border-border px-3">
+      <header data-mach="thread-list-header" className="group flex h-8 shrink-0 items-center gap-2 border-b border-border px-3">
         <span className="truncate text-list font-medium text-foreground">{mailbox}</span>
         {scope && <span className="truncate text-micro text-faint-foreground">{scope}</span>}
         <ShortcutTooltip
@@ -127,6 +128,7 @@ export function ThreadList() {
             {hasMore ? "+" : ""}
           </span>
         )}
+      {import.meta.env.DEV && <ModSlot name="thread-list-header" />}
       </header>
 
       <ScrollArea ref={scroller} role="listbox" aria-label="Conversations">

@@ -1,3 +1,4 @@
+import { ModSlot } from "@/lib/mod-slots";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ThreadId } from "@/types";
@@ -354,20 +355,17 @@ export function AccountRail() {
     [items, focusedIndex, toggleSection],
   );
 
-  // `flex-none` overrides ScrollArea's own `flex-1`: the rail is a column of a
-  // width somebody chose, not a stretching one. `w-rail` reads `--rail-width`,
-  // which the layout effect above keeps at that width.
+  // The tree scrolls independently so a mod in the footer can stay visible.
   return (
     <>
-      <ScrollArea
-        ref={scroller}
-        role="tree"
-        aria-label="Mailboxes"
-        className="w-rail flex-none border-r border-border bg-surface"
-      >
-        {rows}
-        <div className="h-3" />
-      </ScrollArea>
+      <div data-mach="mail-sidebar" className="flex w-rail flex-none flex-col border-r border-border bg-surface">
+        <ScrollArea ref={scroller} role="tree" aria-label="Mailboxes">
+          {rows}
+          <div className="h-3" />
+        </ScrollArea>
+        {import.meta.env.DEV && <ModSlot name="mail-sidebar" />}
+        <div data-mach="mail-sidebar-footer" className="max-h-[40%] shrink-0 overflow-y-auto empty:hidden" />
+      </div>
       {/* The pane is to its left, so it straddles the border the rail already
           draws rather than adding a second line beside it. */}
       <Resizer
@@ -403,6 +401,7 @@ export function RailRow({
         type="button"
         data-rail-index={index}
         data-rail-key={item.key}
+        data-mach={item.key.startsWith("account:") ? "account-row" : "mailbox-row"}
         role="treeitem"
         aria-level={item.level}
         aria-selected={active}

@@ -386,3 +386,19 @@
     outline-offset: -2px;
   }
 }
+
+/* Keep the reading pane usable without changing the user's saved widths. */
+#mod-panel:not(:empty) {
+  position: relative;
+  z-index: 1;
+  width: clamp(340px, 30vw, 460px);
+}
+main:has(+ #mod-panel:not(:empty)) .mail-thread-pane {
+  max-width: clamp(190px, calc((100% - var(--rail-width)) * .42), 440px);
+}
+main:has(+ #mod-panel:not(:empty)) [data-mach="mail-sidebar"] {
+  max-width: 22%;
+}
+body:has(#mod-panel:not(:empty)) [data-toast-stack] {
+  right: calc(clamp(340px, 30vw, 460px) + .75rem);
+}

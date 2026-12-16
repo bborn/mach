@@ -1,3 +1,4 @@
+import { ModSlot } from "@/lib/mod-slots";
 import { useEffect, useRef, useState } from "react";
 import { KeymapProvider, useKeyBindings, useKeymap } from "@/hooks/useKeymap";
 import type { KeyBinding } from "@/lib/keymap";
@@ -329,14 +330,17 @@ function Shell() {
         rather than `hidden` on purpose: `display: none` drops layout, and a
         pane with no layout forgets where it was scrolled to.
       */}
-      <main className="relative min-h-0 flex-1">
-        <ModeLayer active={ui.mode === "mail"} label="Mail">
-          <MailMode />
-        </ModeLayer>
-        <ModeLayer active={ui.mode === "calendar"} label="Calendar">
-          <CalendarMode />
-        </ModeLayer>
-      </main>
+      <div className="flex min-h-0 flex-1">
+        <main className="relative min-w-0 flex-1">
+          <ModeLayer active={ui.mode === "mail"} label="Mail">
+            <MailMode />
+          </ModeLayer>
+          <ModeLayer active={ui.mode === "calendar"} label="Calendar">
+            <CalendarMode />
+          </ModeLayer>
+        </main>
+        {import.meta.env.DEV && <div className="shrink-0 empty:hidden" id="mod-panel" />}
+      </div>
 
       {/*
         The bottom of the window, as one thing.
@@ -359,6 +363,7 @@ function Shell() {
             running, and takes the top edge when it is. */}
         <SessionPane />
         <AgentDock />
+        {import.meta.env.DEV && <ModSlot name="status" />}
         <StatusBar />
       </div>
       {/*
@@ -377,6 +382,9 @@ function Shell() {
           has no dev server behind it and so has nothing to be told about.
         */}
         {import.meta.env.DEV && <HeldUpdate />}
+        {import.meta.env.DEV && (
+          <div id="mod-review-toast" role="status" aria-live="polite" aria-atomic="true" />
+        )}
       </Toast>
       {/* Renders nothing. A link that could not be opened is known about in
           Rust, at the navigation layer, where there is no component to tell —

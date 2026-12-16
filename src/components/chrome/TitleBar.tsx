@@ -1,9 +1,13 @@
+import { ModSlot } from "@/lib/mod-slots";
 import { Search } from "lucide-react";
 import { useMach } from "@/hooks/useMach";
+import { canCustomize } from "@/components/prefs/BuilderPicker";
 import { cn } from "@/lib/utils";
 import { Kbd } from "@/components/ui/kbd";
 import { ShortcutTooltip } from "@/components/ui/tooltip";
 import { openSearch } from "@/components/search/palette";
+
+import { Customize } from "./Customize";
 
 const MODES = [
   { id: "mail" as const, label: "Mail", keys: "mod+1" },
@@ -15,6 +19,7 @@ export function TitleBar() {
 
   return (
     <header
+      data-mach="titlebar"
       data-tauri-drag-region
       className="flex h-10 shrink-0 items-center gap-3 border-b border-border bg-surface pl-[5.5rem] pr-2"
     >
@@ -42,6 +47,8 @@ export function TitleBar() {
         ))}
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-1">
+        {import.meta.env.DEV && <ModSlot name="titlebar" />}
+        {import.meta.env.DEV && canCustomize() && <Customize />}
         <ShortcutTooltip label="Search" keys={["/", "mod+f"]}>
           <button
             type="button"

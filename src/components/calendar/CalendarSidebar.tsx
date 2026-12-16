@@ -1,3 +1,4 @@
+import { ModSlot } from "@/lib/mod-slots";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
 import type { Account, Calendar, CalendarId, AccountId } from "@/types";
@@ -164,7 +165,7 @@ export function CalendarSidebar({
   };
 
   return (
-    <aside className="flex w-52 shrink-0 flex-col gap-2 overflow-y-auto border-r border-border bg-surface px-2 py-2">
+    <aside data-mach="calendar-sidebar" className="flex w-52 shrink-0 flex-col gap-2 overflow-y-auto border-r border-border bg-surface px-2 py-2">
       {groups.map(({ account, rows }, accountIndex) => {
         const isCollapsed = collapsed.includes(account.id);
         const soloed = sameSolo(solo, { kind: "account", id: account.id });
@@ -261,6 +262,7 @@ export function CalendarSidebar({
           onChange={(on) => onSettings({ ...settings, showWeekends: on })}
         />
       </div>
+    {import.meta.env.DEV && <ModSlot name="calendar-sidebar" />}
     </aside>
   );
 }

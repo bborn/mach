@@ -1,3 +1,4 @@
+import { ModSlot } from "@/lib/mod-slots";
 import { useEffect, useId, useRef, useState } from "react";
 import type { Account } from "@/types";
 import { useKeyBindings } from "@/hooks/useKeymap";
@@ -5,6 +6,7 @@ import { useMach, useMachSync } from "@/hooks/useMach";
 import { getDataSource } from "@/lib/data";
 import { registerResolver } from "@/lib/palette/resolver";
 import { anyPopupOpen } from "@/lib/popups";
+import { AccountBadge, accountInitial } from "@/components/mail/AccountBadge";
 import { ACCOUNT_BG } from "@/lib/colors";
 import { cn } from "@/lib/utils";
 import {
@@ -44,6 +46,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { PREFERENCES_EVENT, preferencesResolver, type PreferencesRequest } from "./palette";
+import { BuilderPicker, canCustomize } from "./BuilderPicker";
 import { usePreferencesStore } from "./PreferencesProvider";
 
 /**
@@ -348,6 +351,7 @@ export function PreferencesDialog() {
         </h2>
         {/* An `Esc close` chip used to sit immediately left of this button,
             which does the same thing and says so in a word. */}
+        {import.meta.env.DEV && <ModSlot name="preferences" data={section} />}
         <Button variant="subtle" className="ml-auto" onClick={() => setOpen(false)}>
           Done
         </Button>
@@ -401,6 +405,8 @@ export function PreferencesDialog() {
               {section === "accounts" && (
                 <Accounts
                   accounts={accounts}
+                  appearance={prefs.accountAppearance}
+                  onAppearance={(value) => set("accountAppearance", value)}
                   needsAuthorization={sync?.needsReauthorization ?? []}
                   // Google's own words, next to the button that acts on them.
                   // Arriving here from the status bar, the reason must not be
@@ -730,6 +736,8 @@ export function PreferencesDialog() {
  */
 export function Accounts({
   accounts,
+  appearance = {},
+  onAppearance,
   needsAuthorization,
   reasons = {},
   confirming,
@@ -739,6 +747,8 @@ export function Accounts({
   onReauthorize,
 }: {
   accounts: readonly Account[];
+  appearance?: Preferences["accountAppearance"];
+  onAppearance?: (value: Preferences["accountAppearance"]) => void;
   /** Emails whose credential is gone from the Keychain or dead at Google. */
   needsAuthorization: readonly string[];
   /**
@@ -789,16 +799,45 @@ export function Accounts({
         {accounts.map((account) => (
           <div key={account.id} className="flex min-w-0 flex-col gap-1.5">
             <div className="flex min-w-0 items-center gap-2">
-              {/* The same stripe the thread list draws down its left edge. */}
-              <span
-                className={cn(
-                  "h-4 w-[3px] shrink-0 rounded-full",
-                  ACCOUNT_BG[account.colorIndex],
-                )}
-              />
+              <AccountBadge account={account} />
               <span className="min-w-0 flex-1 truncate text-body text-foreground">
                 {account.email}
               </span>
+              {onAppearance && (
+                <div className="flex shrink-0 items-center gap-1">
+                  <Input
+                    aria-label={`Initials for ${account.email}`}
+                    title="Account initials"
+                    className="h-6 w-9 px-1 text-center text-micro"
+                    maxLength={2}
+                    placeholder={accountInitial(account.email)}
+                    value={appearance[account.email]?.initials ?? ""}
+                    onChange={(event) => onAppearance({
+                      ...appearance,
+                      [account.email]: { ...appearance[account.email], initials: event.target.value },
+                    })}
+                  />
+                  {(["Blue", "Green", "Orange", "Pink", "Purple"] as const).map((name, i) => {
+                    const colorIndex = (i + 1) as Account["colorIndex"];
+                    return (
+                      <button
+                        key={name}
+                        type="button"
+                        aria-label={`${name} for ${account.email}`}
+                        title={name}
+                        aria-pressed={account.colorIndex === colorIndex}
+                        className="grid size-5 place-items-center rounded-full border border-transparent aria-pressed:border-foreground"
+                        onClick={() => onAppearance({
+                          ...appearance,
+                          [account.email]: { ...appearance[account.email], colorIndex },
+                        })}
+                      >
+                        <span className={cn("size-3 rounded-full", ACCOUNT_BG[colorIndex])} />
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               {needsAuthorization.includes(account.email) && (
                 <>
                   <span className="shrink-0 text-micro text-danger">Needs authorization</span>
@@ -1146,6 +1185,20 @@ function AgentSettings({
         </Field>
       )}
 
+      {import.meta.env.DEV && canCustomize() && (
+        <Field orientation="row">
+          <FieldLabel htmlFor={ids.builderProvider}>Mod builder</FieldLabel>
+          <BuilderPicker
+            id={ids.builderProvider}
+            label="Default mod builder"
+            value={prefs.builderProvider}
+            onChange={(value) => set("builderProvider", value)}
+          />
+          <FieldDescription>
+            Default for Customize Mach. Uses the signed-in CLI. You can switch for a single build.
+          </FieldDescription>
+        </Field>
+      )}
     </>
   );
 }
@@ -1166,6 +1219,7 @@ function useIds() {
     sync: `${prefix}-sync`,
     notifications: `${prefix}-notifications`,
     badge: `${prefix}-badge`,
+    builderProvider: `${prefix}-builder-provider`,
     agentBackend: `${prefix}-agent-backend`,
     agentModel: `${prefix}-agent-model`,
     agentCommand: `${prefix}-agent-command`,
