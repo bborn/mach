@@ -309,3 +309,85 @@ it("detects a pre-chat desktop build before sending any request", async () => {
     vi.unstubAllGlobals();
   }
 });
+
+it("opens pasted gallery links for review, saves a new copy and leaves community recipes unsent", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const requests: Record<string, unknown>[] = [];
+  const entry = {
+    repo: "tester/demo",
+    sha: "b".repeat(40),
+    id: "quick-search",
+    name: "Third party",
+    description: "Test",
+    kind: "recipe",
+    stars: 5,
+    category: "Mail",
+    recipe: "Show a shortcut",
+  };
+  vi.spyOn(tauriTransport, "listen").mockResolvedValue(() => {});
+  vi.spyOn(tauriTransport, "invoke").mockImplementation(
+    async <T,>(_command: string, args?: Record<string, unknown>) => {
+      const request = args!.request as Record<string, unknown>;
+      requests.push(request);
+      return (
+        request.action === "catalog"
+          ? [entry]
+          : {
+              safe: false,
+              chat: true,
+              gallery: true,
+              mods: [{ id: "quick-search", enabled: false, source: "original" }],
+            }
+      ) as T;
+    },
+  );
+  const click = async (label: string) =>
+    act(async () =>
+      Array.from(document.querySelectorAll("button"))
+        .find((el) => el.textContent?.trim() === label)!
+        .click(),
+    );
+  const paste = async (id: string) =>
+    act(async () => {
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      Object.assign(event, {
+        clipboardData: { files: [], getData: () => "https://machmail.dev/gallery/#" + id },
+      });
+      document.querySelector("textarea")!.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    });
+  try {
+    await act(async () =>
+      root.render(
+        <KeymapProvider>
+          <PreferencesProvider>
+            <Customize />
+          </PreferencesProvider>
+        </KeymapProvider>,
+      ),
+    );
+    await click("Customize");
+    await paste("quick-search");
+    await click("Review mod");
+    expect(requests.some((r) => r.action === "save")).toBe(false);
+    await click("Apply mod");
+    expect(requests.find((r) => r.action === "save")).toMatchObject({
+      id: "quick-search-2",
+      previous: null,
+    });
+    await paste(entry.repo + "@" + entry.sha);
+    expect(document.body.textContent).toContain("Third party");
+    expect(document.body.textContent).not.toContain("Review mod");
+    await click("Remix");
+    expect(document.querySelector("textarea")!.value).toBe(entry.recipe);
+    expect(requests.some((r) => r.action === "chat")).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});

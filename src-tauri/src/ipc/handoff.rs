@@ -200,8 +200,8 @@ pub enum SessionEvent {
 }
 
 /// Sends what the pty produced to the webview.
-struct TauriSessionSink {
-    app: AppHandle,
+pub(super) struct TauriSessionSink {
+    pub(super) app: AppHandle,
 }
 
 impl SessionSink for TauriSessionSink {

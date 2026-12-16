@@ -90,6 +90,12 @@ instead, which needs a `ty` binary you probably do not have.)
 
 ## Customize Mach
 
+[Browse the mod gallery](https://machmail.dev/gallery/) or open **Customize →
+Mods → Gallery** in the macOS development app. Try one of the examples, or
+click **Remix** and tell the builder what you'd do differently.
+
+![The Upcoming meetings recipe and preview in Mach, with Quick search and Account stripes running on sample mail.](assets/screenshots/gallery.png)
+
 I wanted to see my next meeting while I was reading email. I have a few
 calendars, so the first pass showed me the same meeting four times.
 
@@ -124,6 +130,17 @@ effect right away.
 For account initials and colors, I added controls in **Preferences → Accounts**.
 The default initial comes from the domain. Most of my addresses start with
 the same thing.
+
+### Share a mod or propose a change to Mach
+
+**Customize → Mods → Share** packages the JavaScript, a recipe and an optional
+screenshot for a public repo under your own GitHub account. Check the files
+before publishing. The gallery looks for the `mach-mod` topic every hour.
+[Here's the file format](docs/gallery/publishing.md) if you use your own editor.
+
+**Propose for core** opens a coding session in the Mach checkout. The agent
+gets a copy of the mod and a request to implement it in the app, test it and
+ask before pushing a draft pull request. The mod stays installed.
 
 ### Pick a builder or use your editor
 

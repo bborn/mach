@@ -1475,7 +1475,8 @@ each step actually cost noted beside it.
 | 6 | Views, in the reading pane only. |
 | 7 | Events, and the agent-tool bridge behind `capabilities.agent`. |
 | 8 | `PLUGINS.md`, the author docs, two reference plugins — the two in Part I. |
-| — | Later, on demand: sidebar views, row decorations, settings, tier 2. |
+| — | Sidebar views render below the mail folders when the plugin declares `sidebar` in `capabilities.ui`. |
+| — | Later, on demand: row decorations, settings, tier 2. |
 
 ## 10. Open questions
 

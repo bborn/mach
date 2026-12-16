@@ -38,6 +38,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToastCard } from "./Toast";
 import { ShortcutTooltip } from "@/components/ui/tooltip";
 
+import { ModGallery } from "./ModGallery";
+import { ShareMod } from "./ShareMod";
+import { copyId, galleryKey } from "@/lib/gallery";
+
 const shortcut = "shift+mod+m";
 
 export function Customize() {
@@ -74,6 +78,11 @@ export function Customize() {
   const picker = useRef<HTMLInputElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const [library, setLibrary] = useState(false);
+  const [gallery, setGallery] = useState<string | null>(null);
+  const [sharing, setSharing] = useState<{
+    mod: PersonalMod;
+    proposal: boolean;
+  } | null>(null);
   const [saving, setSaving] = useState(false);
   const [applied, setApplied] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -111,9 +120,19 @@ export function Customize() {
       buttons: buttons.current!,
       keymap,
       notify: (message) => latest.current.setStatus(message),
-      openThread: (id) => latest.current.openArtifact({ kind: "thread", threadId: id, label: "" }),
+      openThread: (id) =>
+        latest.current.openArtifact({
+          kind: "thread",
+          threadId: id,
+          label: "",
+        }),
       openEvent: ({ id, start, title }) =>
-        latest.current.openArtifact({ kind: "event", eventId: id, startMs: start, label: title }),
+        latest.current.openArtifact({
+          kind: "event",
+          eventId: id,
+          startMs: start,
+          label: title,
+        }),
       setMode: (mode) => latest.current.setMode(mode),
     });
     host.current = runtime;
@@ -172,6 +191,8 @@ export function Customize() {
       if (seed) setText((current) => (current ? current + "\n" + seed : seed));
       if (selector) setTarget(selector);
       setLibrary(false);
+      setGallery(null);
+      setSharing(null);
       setPendingDelete(null);
       setOpen(true);
       field.current?.focus();
@@ -282,7 +303,12 @@ export function Customize() {
     if (!canSend) return;
     setFailure("");
     setApplied(false);
-    void chat.send({ provider, text: text.trim(), target, images: uploads.images });
+    void chat.send({
+      provider,
+      text: text.trim(),
+      target,
+      images: uploads.images,
+    });
     setText("");
     setTarget("");
     uploads.clear();
@@ -302,7 +328,19 @@ export function Customize() {
     setFailure("");
     uploads.clear();
     setLibrary(false);
+    setGallery(null);
+    setSharing(null);
     field.current?.focus();
+  }
+
+  function draftCopy(id: string, source: string) {
+    if (building || saving || candidate || list.safe) return;
+    start();
+    chat.setCandidate({
+      id: copyId(id, list.mods),
+      source,
+      summary: "Personal copy",
+    });
   }
 
   const apply = async () => {
@@ -328,6 +366,8 @@ export function Customize() {
   const close = () => {
     if (deleting) return;
     if (pendingDelete) setPendingDelete(null);
+    else if (sharing) setSharing(null);
+    else if (gallery !== null) setGallery(null);
     else {
       setPicking(false);
       setOpen(false);
@@ -417,7 +457,12 @@ export function Customize() {
           <ToastCard
             message="Your mod is ready"
             tone="info"
-            action={{ word: "Review mod", title: "Review mod", keys: shortcut, run: () => show() }}
+            action={{
+              word: "Review mod",
+              title: "Review mod",
+              keys: shortcut,
+              run: () => show(),
+            }}
             onDismiss={() => setReviewNotice(false)}
           />,
           reviewSlot,
@@ -481,6 +526,8 @@ export function Customize() {
                   setPendingDelete(null);
                   setPicking(false);
                   setLibrary(!library);
+                  setGallery(null);
+                  setSharing(null);
                 }}
               >
                 {library ? (
@@ -502,7 +549,15 @@ export function Customize() {
               >
                 <SquarePen size={14} />
               </Button>
-              <Button size="icon" aria-label="Close Customize" title="Close panel" onClick={close}>
+              <Button
+                size="icon"
+                aria-label="Close Customize"
+                title="Close panel"
+                onClick={() => {
+                  if (!pendingDelete) setOpen(false);
+                  else close();
+                }}
+              >
                 <X size={15} />
               </Button>
             </header>
@@ -532,16 +587,60 @@ export function Customize() {
                   </Button>
                 </div>
               </div>
+            ) : sharing ? (
+              <ShareMod
+                {...sharing}
+                initial={provider}
+                onBack={() => setSharing(null)}
+                onStarted={() => {
+                  setSharing(null);
+                  setOpen(false);
+                }}
+              />
+            ) : gallery !== null ? (
+              <ModGallery
+                initial={gallery}
+                blocked={
+                  list.safe
+                    ? "Exit safe mode first."
+                    : building || saving
+                      ? "Finish your current build first."
+                      : candidate
+                        ? "Apply or discard your current draft first."
+                        : text.trim() || uploads.images.length
+                          ? "Send or clear the current message first."
+                          : ""
+                }
+                available={!!list.gallery}
+                onBack={() => setGallery(null)}
+                onDraft={(item, source) => {
+                  if (source) draftCopy(item.id, source);
+                  else {
+                    start();
+                    setText(item.recipe);
+                  }
+                }}
+              />
             ) : library ? (
               <div className="min-h-0 flex-1 overflow-y-auto p-4">
                 <div className="flex items-center justify-between">
                   <h3 className="font-medium">Personal mods</h3>
+                  <Button
+                    className="ml-auto"
+                    variant="subtle"
+                    size="sm"
+                    onClick={() => setGallery("")}
+                  >
+                    Gallery
+                  </Button>
                   <Button size="sm" onClick={() => void change("open")}>
                     <FolderOpen size={13} /> Open folder
                   </Button>
                 </div>
                 <p className="mt-1 text-micro text-muted-foreground">
-                  Enabled .js files reload when you save them.
+                  {list.gallery
+                    ? "Enabled .js files reload when you save them."
+                    : "Relaunch the latest Mach build to share mods or propose changes."}
                 </p>
                 {list.mods.map((mod) => (
                   <div key={mod.id} className="mt-3 border-t border-border pt-3">
@@ -578,6 +677,19 @@ export function Customize() {
                             >
                               {mod.enabled ? "Disable" : "Enable"}
                             </Button>
+                            <Button
+                              size="sm"
+                              disabled={
+                                !!building ||
+                                saving ||
+                                !!candidate ||
+                                !!text.trim() ||
+                                !!uploads.images.length
+                              }
+                              onClick={() => draftCopy(mod.id, mod.source)}
+                            >
+                              Remix
+                            </Button>
                             {mod.previous && (
                               <Button
                                 size="sm"
@@ -598,6 +710,16 @@ export function Customize() {
                           onClick={() => setPendingDelete(mod)}
                         >
                           Delete
+                        </Button>
+                      </div>
+                    )}
+                    {list.gallery && !list.safe && !mod.error && (
+                      <div className="mt-1 flex gap-1">
+                        <Button size="sm" onClick={() => setSharing({ mod, proposal: false })}>
+                          Share
+                        </Button>
+                        <Button size="sm" onClick={() => setSharing({ mod, proposal: true })}>
+                          Propose for core
                         </Button>
                       </div>
                     )}
@@ -733,7 +855,10 @@ export function Customize() {
                         </span>
                       </div>
                       {candidate.source === editing?.previous && <p>{candidate.summary}</p>}
-                      <details>
+                      {!chat.turns.length && !editing && (
+                        <p>Apply as a new mod or describe your changes below.</p>
+                      )}
+                      <details open={!chat.turns.length && !editing}>
                         <summary className="cursor-pointer text-micro text-muted-foreground">
                           Review JavaScript
                         </summary>
@@ -823,6 +948,13 @@ export function Customize() {
                     value={text}
                     onChange={(event) => setText(event.target.value)}
                     onPaste={(event) => {
+                      const link = galleryKey(event.clipboardData.getData("text/plain"));
+                      if (link) {
+                        event.preventDefault();
+                        setLibrary(true);
+                        setGallery(link);
+                        return;
+                      }
                       if (event.clipboardData.files.length) {
                         event.preventDefault();
                         uploads.files(event.clipboardData.files);
@@ -902,7 +1034,8 @@ export function Customize() {
                   </div>
                 </div>
                 <p className="mb-3 px-4 text-micro text-faint-foreground">
-                  {BUILDER_PROVIDERS[provider]} gets your request{target ? ", selector" : ""}
+                  {BUILDER_PROVIDERS[provider]} gets your request
+                  {target ? ", selector" : ""}
                   {editing || candidate || building ? ", mod code" : ""}
                   {uploads.images.length ? ", attached images" : ""}
                   {chat.turns.some((t) => t.provider === provider) ? ", recent chat" : ""}.

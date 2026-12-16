@@ -1,3 +1,4 @@
+import { PluginViews } from "@/components/plugins/PluginView";
 import { ModSlot } from "@/lib/mod-slots";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -363,6 +364,9 @@ export function AccountRail() {
           {rows}
           <div className="h-3" />
         </ScrollArea>
+        <div className="max-h-[35%] shrink-0 overflow-y-auto empty:hidden">
+          <PluginViews surface="sidebar" threadId={null} />
+        </div>
         {import.meta.env.DEV && <ModSlot name="mail-sidebar" />}
         <div data-mach="mail-sidebar-footer" className="max-h-[40%] shrink-0 overflow-y-auto empty:hidden" />
       </div>

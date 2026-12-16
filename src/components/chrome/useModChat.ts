@@ -148,5 +148,6 @@ export function useModChat(onError: (error: string) => void) {
     send,
     reset,
     applied,
+    setCandidate,
   };
 }

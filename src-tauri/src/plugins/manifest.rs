@@ -45,8 +45,7 @@ pub const READ_SCOPES: &[&str] = &[
     "accounts",
 ];
 
-/// Surfaces a plugin may occupy. `sidebar` and `row-badge` are v1.1; declaring
-/// one parses but contributes nothing yet.
+/// Surfaces a plugin may occupy. `row-badge` is reserved for a future release.
 pub const UI_SURFACES: &[&str] = &["palette", "reading-pane", "sidebar", "row-badge"];
 
 /// Events a plugin may subscribe to.
@@ -453,6 +452,11 @@ pub fn validate(
     }
 
     for view in &manifest.contributes.views {
+        if view.surface == "sidebar" && !manifest.capabilities.ui.contains(&view.surface) {
+            return Err(ManifestError::Invalid(format!(
+                "{id} must declare sidebar in capabilities.ui to contribute a sidebar view"
+            )));
+        }
         if !UI_SURFACES.contains(&view.surface.as_str()) {
             return Err(ManifestError::Invalid(format!(
                 "{id}'s view {:?} names the surface {:?}, which does not exist",
@@ -587,6 +591,10 @@ pub fn consent_lines(manifest: &PluginManifest) -> Vec<ConsentLine> {
         lines.push(note(
             "Show a line of its own above the conversation you are reading.".to_string(),
         ));
+    }
+
+    if manifest.capabilities.ui.iter().any(|s| s == "sidebar") {
+        lines.push(note("Show a panel in the mail sidebar.".to_string()));
     }
 
     let agent_actions = manifest.agent_actions();

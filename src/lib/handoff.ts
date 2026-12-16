@@ -669,6 +669,13 @@ export function consumeSession(
   };
 }
 
+/** Mod publishing and core proposals use the same pane, without a mail context. */
+export async function openModSession(request: Record<string, unknown>) {
+  await ensureSessionStream();
+  const started = await call<HandoffSession>("mach_build", { request: { ...request, action: "modSession" } });
+  setSessions([...sessions, started], started.sessionId);
+}
+
 /** Start the target's command on a pty and give the pane a tab for it. */
 export async function openSession(input: {
   targetId: string;

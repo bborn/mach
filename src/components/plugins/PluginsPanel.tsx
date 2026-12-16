@@ -322,7 +322,7 @@ function describeStatus(status: PluginStatus): string | null {
 /**
  * The prompt. The one place a user decides what a stranger's code may do.
  */
-function ConsentPrompt({
+export function ConsentPrompt({
   candidate,
   busy,
   onCancel,

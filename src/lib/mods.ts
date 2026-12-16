@@ -16,6 +16,7 @@ export interface PersonalMod {
 
 export interface ModList {
   chat?: boolean;
+  gallery?: boolean;
   safe: boolean;
   mods: PersonalMod[];
 }

@@ -28,12 +28,17 @@ impl Provider {
         dir: &Path,
         prompt: String,
         images: Vec<Vec<u8>>,
+        fields: &[&str],
     ) -> Result<Value> {
+        let properties: serde_json::Map<String, Value> = fields
+            .iter()
+            .map(|key| (key.to_string(), json!({"type":"string"})))
+            .collect();
         let schema = json!({
             "type": "object", "additionalProperties": false,
-            "properties": {"id":{"type":"string"},"summary":{"type":"string"},"source":{"type":"string"}},
-            "required": ["id", "summary", "source"]
-        }).to_string();
+            "properties": properties, "required": fields
+        })
+        .to_string();
         let (mut command, input) = match self {
             Self::Codex => {
                 fs::write(dir.join("schema.json"), schema)?;

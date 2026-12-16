@@ -9,7 +9,7 @@ In the macOS development app, open **Customize → Mods**.
 
 - **Gallery** shows the examples bundled with Mach and looks up community entries on GitHub. On the website, **Add to Mach** copies a link. Paste it into the Customize chat to open the same review.
 - **Remix** on an installed mod makes a draft with a new filename. In the gallery it puts the recipe into a new chat. Edit it before sending. The original stays put.
-- **Share** packages one personal mod. Describe what it does, include enough detail to rebuild it, and optionally attach a PNG. Check the source and screenshot for real mail, addresses, tokens or personal details. Mach includes the selected source file as written. It doesn't collect chat logs, the previous version or an inbox screenshot.
+- **Share** packages one personal mod. Describe what it does or use **Draft listing** to send the source to your selected builder for a first pass. Include enough detail to rebuild it, and optionally attach a PNG. Check the source and screenshot for real mail, addresses, tokens or personal details. Mach includes the selected source file as written. It doesn't collect chat logs, the previous version or an inbox screenshot.
 - **Propose for core** starts an interactive Codex or Claude Code session in the Mach checkout. I use this when I want to maintain a feature as part of the app. The agent gets a temporary copy of the mod and instructions to work on a separate branch, test the change and ask before pushing a draft PR to [bborn/mach](https://github.com/bborn/mach). Review its work in the session. This agent can run commands and edit files. Keep the session open until it has read the prototype.
 
 Sharing needs Git, the GitHub CLI and a signed-in GitHub account with push access.

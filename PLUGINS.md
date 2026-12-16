@@ -28,8 +28,10 @@ These two ship in this repository, under `plugins/`, as the worked examples in
 
 ## Community plugins
 
-Open a pull request adding one row. That is the entire submission process: no
-registry, no account, no build service, no review queue.
+To list a sandboxed plugin in the [mod gallery](https://machmail.dev/gallery/),
+add the [listing files](docs/gallery/publishing.md) to your repo and tag it
+`mach-mod`. The gallery indexes public repos automatically. For a link in
+the table below, open a pull request adding one row.
 
 ```markdown
 | [Your Plugin](https://github.com/you/mach-your-plugin) | One line about what it does | `calendar` read, `snooze` |

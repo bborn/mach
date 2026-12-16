@@ -67,7 +67,7 @@ function OneView({
     // to break the conversation the user is reading.
     void view(pluginId, viewId, { threadId })
       .then((next) => {
-        if (live) setNode((next as ViewNode | null) ?? null);
+        if (live) setNode(validView(next) ? next : null);
       })
       .catch(() => {
         if (live) setNode(null);
@@ -92,6 +92,36 @@ function OneView({
     </section>
   );
 
+}
+
+// Structured clones can contain cycles and non-string fields. Bound both
+// nesting and total nodes before any untrusted tree reaches React.
+export function validView(value: unknown): value is ViewNode {
+  let left = 200;
+  const text = (v: unknown) => typeof v === "string" && v.length <= 4096;
+  const optional = (v: unknown) => v === undefined || text(v);
+  function check(raw: unknown, depth: number): boolean {
+    if (!raw || typeof raw !== "object" || depth > 8 || --left < 0) return false;
+    const node = raw as Record<string, unknown>;
+    if (!optional(node.tone)) return false;
+    switch (node.type) {
+      case "section":
+        return optional(node.title) && Array.isArray(node.children) &&
+          node.children.length <= left && node.children.every(child => check(child, depth + 1));
+      case "row": return text(node.label) && text(node.value);
+      case "text":
+      case "badge": return text(node.value);
+      case "button": return text(node.label) && text(node.action);
+      case "list":
+        if (!Array.isArray(node.items) || node.items.length > left) return false;
+        left -= node.items.length;
+        return node.items.every(item => item && text(item.title) && optional(item.subtitle) && optional(item.action));
+      case "separator": return true;
+      case "spinner": return optional(node.label);
+      default: return false;
+    }
+  }
+  return check(value, 0);
 }
 
 const TONES: Record<string, string> = {
