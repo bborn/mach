@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' https://raw.githubusercontent.com; connect-src 'self' https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'"
+    />
+    <title>Mod gallery · Mach</title>
+    <meta
+      name="description"
+      content="Browse and remix Mach mail and calendar mods, or publish your own from GitHub."
+    />
+    <link rel="canonical" href="https://machmail.dev/gallery/" />
+    <meta
+      property="og:image"
+      content="https://machmail.dev/social-preview.png"
+    />
+    <link rel="stylesheet" href="gallery.css" />
+    <script type="module" src="gallery.js"></script>
+  </head>
+  <body>
+    <header>
+      <nav>
+        <a href="/" class="brand"
+          ><svg
+            viewBox="1.75 2 28.5 26.5"
+            width="24"
+            height="24"
+            stroke="currentColor"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <path d="M5 8.45 L27 3.25" stroke-width="2.5" />
+            <path d="M5 15.85 L27 10.65" stroke-width="4.5" />
+            <path d="M5 25.25 L27 20.05" stroke-width="6.5" /></svg
+          >Mach</a
+        >
+        <a href="https://github.com/bborn/mach/blob/main/docs/mods.md"
+          >Mod API</a
+        >
+        <a href="https://github.com/bborn/mach">GitHub ↗</a>
+      </nav>
+    </header>
+    <main>
+      <div class="intro">
+        <div>
+          <h1>Mod gallery</h1>
+          <p>
+            Small changes to your inbox and calendar. Pick one and make it
+            yours.
+          </p>
+        </div>
+        <a class="primary" href="#share">＋ Share a mod</a>
+      </div>
+      <div class="tools">
+        <div id="filters" role="group" aria-label="Source">
+          <button aria-pressed="true">All</button
+          ><button aria-pressed="false">Examples</button
+          ><button aria-pressed="false">Community</button>
+        </div>
+        <input
+          type="search"
+          placeholder="Search mods"
+          aria-label="Search mods"
+        />
+        <select aria-label="Sort mods">
+          <option>Featured</option>
+          <option>Most stars</option>
+          <option>Name</option>
+        </select>
+      </div>
+      <p role="status" id="status">Loading mods…</p>
+      <div id="cards"></div>
+      <p id="empty" hidden></p>
+      <footer>
+        In the macOS development app, open
+        <strong>Customize → Mods → Gallery</strong> or paste a gallery link into
+        Customize.
+        <a href="https://github.com/bborn/mach#customize-mach"
+          >Set up Mach ↗</a
+        >
+      </footer>
+    </main>
+    <dialog id="detail" aria-labelledby="name">
+      <form method="dialog"><button aria-label="Close">×</button></form>
+      <div id="preview"></div>
+      <article>
+        <small id="byline"></small>
+        <h2 id="name"></h2>
+        <p id="description"></p>
+        <h3>Recipe</h3>
+        <p id="recipe"></p>
+        <p id="notice"></p>
+        <div class="actions">
+          <button class="primary" id="add">Add to Mach</button
+          ><button id="copy">Copy recipe</button><a id="source">Source ↗</a>
+        </div>
+        <p role="status" id="feedback"></p>
+        <input id="manual" readonly hidden aria-label="Copy this text" />
+      </article>
+    </dialog>
+    <dialog id="share" aria-labelledby="share-heading">
+      <form method="dialog"><button aria-label="Close">×</button></form>
+      <article>
+        <h2 id="share-heading">Share a mod</h2>
+        <ol>
+          <li>
+            Open <strong>Customize → Mods → Share</strong> in Mach. Describe
+            what the mod does and how to rebuild it.
+          </li>
+          <li>
+            Review the source and any preview for private mail or personal
+            details. Use sample data for screenshots.
+          </li>
+          <li>
+            Publish to your own public GitHub repo with the
+            <code>mach-mod</code> topic. The gallery checks GitHub hourly.
+          </li>
+        </ol>
+        <p>
+          Already have a repo? See the
+          <a
+            href="https://github.com/bborn/mach/blob/main/docs/gallery/publishing.md"
+            >file format and examples ↗</a
+          >
+        </p>
+      </article>
+    </dialog>
+    <noscript
+      >JavaScript is required to browse the catalog.
+      <a href="https://github.com/bborn/mach/tree/main/docs/examples"
+        >View the examples on GitHub</a
+      >.</noscript
+    >
+  </body>
+</html>

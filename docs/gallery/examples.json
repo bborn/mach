@@ -1,0 +1,23 @@
+[
+  {
+    "id": "upcoming-calendar-events",
+    "name": "Upcoming meetings",
+    "category": "Calendar",
+    "description": "See the next five meetings in the mail sidebar, in their calendar colors.",
+    "recipe": "Add a collapsible Upcoming section below my mail folders. Show the next five timed events with their calendar colors, local date, time and title. Skip declined invitations and all-day events. Combine duplicates across accounts by title, start and end. Refresh when a meeting starts or a calendar changes."
+  },
+  {
+    "id": "quick-search",
+    "name": "Quick search",
+    "category": "Shortcuts",
+    "description": "Jump to unread mail, attachments or starred conversations from the top of the inbox.",
+    "recipe": "Put three search buttons under my inbox heading. Unread searches in:inbox is:unread, Files searches has:attachment and Starred searches is:starred. Add commands with Option-U, Option-F and Option-S."
+  },
+  {
+    "id": "account-stripes",
+    "name": "Account stripes",
+    "category": "Mail",
+    "description": "Mark each conversation with a thin stripe in the color of its account.",
+    "recipe": "Add a narrow rounded stripe along the left edge of each thread row. Use the account color from Preferences, including live changes. Keep the unread dot visible and leave row height and click targets alone."
+  }
+]

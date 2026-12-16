@@ -1,0 +1,41 @@
+name: Gallery
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['scripts/gallery.mjs', 'scripts/gallery.test.mjs', '.github/workflows/gallery.yml']
+
+permissions:
+  contents: write
+concurrency: gallery
+jobs:
+  discover:
+    if: github.repository == 'bborn/mach'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - run: node --test scripts/gallery.test.mjs
+      - name: Index public mach-mod repositories
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/gallery.mjs "$RUNNER_TEMP/catalog.json"
+      - name: Update the data branch only if the catalog changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          ref=refs/heads/codex/gallery-index
+          parent=()
+          if git ls-remote --exit-code origin "$ref"; then
+            git fetch --depth=1 origin "$ref"
+            if git show FETCH_HEAD:catalog.json | cmp -s - "$RUNNER_TEMP/catalog.json"; then exit 0; fi
+            parent=(-p FETCH_HEAD)
+          fi
+          blob=$(git hash-object -w "$RUNNER_TEMP/catalog.json")
+          tree=$(printf '100644 blob %s\tcatalog.json\n' "$blob" | git mktree)
+          commit=$(git commit-tree "$tree" "${parent[@]}" -m "Refresh Mach community gallery")
+          git push origin "$commit:$ref"
